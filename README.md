@@ -73,7 +73,7 @@ Sync backs your training data up to a Supabase project, so a reinstall or a new 
 
 ## Setup
 
-1. On your phone, sign in to github.com in the browser (the repo is private), open [Releases](https://github.com/buddharage/swoll/releases), download the latest APK, and open it. Allow installs from your browser when asked. Every release is signed with the same key, so new versions install over old ones and keep your data.
+1. On your phone, open [Releases](https://github.com/buddharage/swoll/releases), download the latest APK and open it. Allow installs from your browser when asked. Every release is signed with the same key, so new versions install over old ones and keep your data.
 2. Settings > AI Coach > Add API key. Paste an Anthropic API key from the [Claude Console](https://console.anthropic.com/settings/keys) and tap "Save and test connection". The key is encrypted by the phone's secure hardware and never leaves the device except to call Anthropic. Coach messages are billed to that key.
 3. Today > Start onboarding chat.
 4. Today > Connect Health Connect, and allow the permissions you're comfortable with. Swoll reads sleep, resting heart rate, HRV, heart rate, steps and weight, and writes workouts and calories. Anything you don't allow is skipped.

@@ -1,35 +1,106 @@
 # Swoll
 
-Native Android (Kotlin, Jetpack Compose) workout app with an AI personal trainer, built for a beginner who trains at a gym, at home, or with bodyweight only.
+Swoll is an Android workout app with an AI personal trainer built in. It's made for someone who's new to lifting: it gives you a program, tells you what weight to put on the bar, shows you how to do each exercise, and adjusts when you're tired, short on time, or training somewhere without the usual equipment.
 
-## Install
+It runs on Android 14 and newer. Everything except the AI Coach works offline.
 
-Download the latest APK from [Releases](https://github.com/buddharage/swoll/releases) on an Android 14+ phone and open it (allow installs from your browser when asked). Each release is signed with the same key, so new versions install over old ones and keep your data.
+## What it does
 
-## First run
+### A program that fits you
 
-1. Settings > AI Coach > Add API key. Paste an Anthropic API key from the Claude Console and tap "Save and test connection".
-2. Today > Start onboarding chat. Coach asks about goals, schedule, equipment and injuries, then builds your program.
-3. Today > Connect Health Connect. Recovery data (sleep, resting heart rate, HRV, steps, weight) feeds the pre-workout check-in, and finished workouts are written back with calories.
+The first time you open the app you chat with Coach. It asks about your goals, how many days a week you can train, how long your sessions are, what equipment you have at the gym and at home, and any injuries. Then it writes a program for you. Until you do that chat, you're on a built-in 3-day beginner full-body plan.
 
-The Coach button on every screen can do anything the app can: log sets, swap exercises, trim a workout to the time you have left, edit your program.
+You can redo the onboarding chat from Settings, or just ask Coach to change the program later.
 
-## Cloud sync and MCP (Claude / Gemini)
+### Gym, home or bodyweight
 
-Sync pushes your data to `swoll_*` tables in your Supabase project; the MCP server lets Claude or Gemini read and edit it.
+The Today screen has a Gym / Home / Bodyweight toggle. Every exercise in your program belongs to a movement pattern (squat, hinge, horizontal push, vertical pull and so on), and when you switch location the app swaps each exercise for one of the same pattern that your equipment allows. A barbell bench press at the gym becomes a dumbbell press at home and a push-up with no equipment. The card shows what it was swapped from.
 
-1. Run `supabase/schema/swoll_schema.sql`, then `supabase/schema/swoll_exercise_seed.sql`, in the project's SQL editor. Both only create or update `swoll_*` objects.
-2. In the app: Settings > Cloud sync. Enter the project URL and publishable (anon) key, sign in, Sync now.
-3. Deploy the MCP server: `supabase functions deploy mcp --project-ref <ref> --no-verify-jwt --use-api`. Don't run `supabase config push`; it would overwrite the shared project's settings.
-4. OAuth for MCP clients needs: Authentication > OAuth Server enabled with dynamic client registration, asymmetric JWT signing keys, and `supabase/consent/index.html` hosted at `<Site URL>/oauth/consent` (fill in the publishable key first).
-5. Connect: Claude > Settings > Connectors > Add custom connector with `https://<ref>.supabase.co/functions/v1/mcp`. Gemini CLI: add `{"mcpServers": {"swoll": {"httpUrl": "<same URL>"}}}` to `settings.json`, then `/mcp auth swoll`.
+Your history is kept per exercise, so when you go back to the gym your barbell numbers are still there.
+
+### Readiness check-in
+
+Before each workout there's a quick check-in: how's your energy, how sore are you. If you've connected Health Connect, it also looks at last night's sleep, resting heart rate and HRV. If the signals are bad, the workout drops a set per exercise, or a set plus some weight, and it tells you why.
+
+### Coached workouts
+
+Each workout starts with a five-minute warm-up matched to the day's movements. Every exercise card has:
+
+- photos, plus a video for exercises that have one
+- form cues for setup, execution and breathing, and two common beginner mistakes
+- warm-up sets ramping up to your working weight on the big lifts
+- your sets, prefilled from last time
+
+Logging a set is one tap. Adjust weight and reps with the +/- buttons and rate how hard it felt (RPE 1 to 10) if you want to. Weights move up on their own: once you hit the top of the rep range on every set, the next session adds weight (double progression).
+
+### Rest timer
+
+Finishing a working set starts a rest timer: 150 seconds for big compound lifts, 90 for bodyweight compounds, 75 for accessories. It runs in a notification, so it keeps going with the screen locked. You can add or remove 15 seconds or skip it from the lock screen, and the phone vibrates and plays a sound when it's done.
+
+### Workout summary
+
+When you finish, you get the total weight lifted, any personal records, the muscles you trained and one tip for next time. The workout is saved to Health Connect with an estimated calorie burn, so it shows up in Google Fit, Fitbit or whatever else reads from Health Connect.
+
+### Coach
+
+The Coach button on every screen opens a chat with the AI trainer, and Coach can do anything you can do in the app: log or fix a set, swap an exercise, change your location, start the rest timer, edit your program, switch units, or open a screen. Before it replaces your program or ends a workout, it asks you to confirm.
+
+During a workout there are four one-tap prompts:
+
+- "Something pinches. Give me a joint-friendly alternative."
+- "This machine is taken. Swap using what's open."
+- "I only have 20 minutes left." (Coach compresses the rest of the workout.)
+- "Check my form cues for this lift."
+
+Coach also answers general questions about training, recovery, and why your program looks the way it does.
+
+### Progress
+
+The Progress tab shows:
+
+- weekly sets per muscle group, colour-coded green when you're in the useful range of 6 to 20 sets, amber when under, red when over
+- a strength chart for each lift
+- workouts per week for the last 8 weeks, and your streak
+- your body weight trend from Health Connect
+
+### Tools
+
+The plate calculator shows which plates go on each side of the bar for a target weight, and what the closest loadable weight is when you can't hit it exactly. Units are lb by default, with a kg switch in Settings.
+
+### Cloud sync (optional)
+
+Sync backs your training data up to a Supabase project, so a reinstall or a new phone picks up where you left off.
+
+## Setup
+
+1. On your phone, sign in to github.com in the browser (the repo is private), open [Releases](https://github.com/buddharage/swoll/releases), download the latest APK, and open it. Allow installs from your browser when asked. Every release is signed with the same key, so new versions install over old ones and keep your data.
+2. Settings > AI Coach > Add API key. Paste an Anthropic API key from the [Claude Console](https://console.anthropic.com/settings/keys) and tap "Save and test connection". The key is encrypted by the phone's secure hardware and never leaves the device except to call Anthropic. Coach messages are billed to that key.
+3. Today > Start onboarding chat.
+4. Today > Connect Health Connect, and allow the permissions you're comfortable with. Swoll reads sleep, resting heart rate, HRV, heart rate, steps and weight, and writes workouts and calories. Anything you don't allow is skipped.
+
+### Cloud sync
+
+1. In your Supabase project's SQL editor, run `supabase/schema/swoll_schema.sql`, then `supabase/schema/swoll_exercise_seed.sql`. Both only create or update tables prefixed `swoll_`, and row-level security keeps each user's rows private.
+2. In the app, open Settings > Cloud sync. Enter the project URL and the publishable key, tap Save, then create an account or sign in, and tap Sync now. After that it syncs when the app opens and after each workout. Your API key and Coach chat history are never synced.
+
+### MCP server (unfinished)
+
+`supabase/functions/mcp` is an MCP server that would let Claude or Gemini read and edit your synced training data from their own apps. It's deployed, but sign-in isn't set up, so no client can connect yet. To finish it:
+
+- in Authentication, turn on the OAuth server with dynamic client registration
+- switch the project to asymmetric JWT signing keys
+- fill in the publishable key in `supabase/consent/index.html` and host it at `<Site URL>/oauth/consent`
+
+Deploy with `supabase functions deploy mcp --project-ref <ref> --no-verify-jwt --use-api`. Don't run `supabase config push`, which would overwrite the shared project's settings. Once it's live, add `https://<ref>.supabase.co/functions/v1/mcp` in Claude under Settings > Connectors > Add custom connector. For Gemini CLI, add `{"mcpServers": {"swoll": {"httpUrl": "<same URL>"}}}` to `settings.json` and run `/mcp auth swoll`.
 
 ## Build
 
-JDK 17+ and the Android SDK (platform 37.2, build-tools 36). `./gradlew testDebugUnitTest assembleDebug`. Release signing reads `SWOLL_KEYSTORE*` properties from `~/.gradle/gradle.properties`.
+You need JDK 17+ and the Android SDK (platform 37.2, build-tools 36). Run `./gradlew testDebugUnitTest assembleDebug`. Release signing reads `SWOLL_KEYSTORE*` properties from `~/.gradle/gradle.properties`.
 
-Seed data: `tools/exercise_curation.py` is the curated library; `tools/build_seed.py` regenerates `app/src/main/assets/exercises.json` from free-exercise-db, and `tools/build_exercise_sql.py` regenerates the Supabase seed.
+The app is Kotlin with Jetpack Compose, Room for storage, Health Connect, the official Anthropic Java SDK (model `claude-sonnet-5-5`) and supabase-kt.
+
+The exercise library lives in `tools/exercise_curation.py`. `tools/build_seed.py` regenerates `app/src/main/assets/exercises.json` from free-exercise-db, and `tools/build_exercise_sql.py` regenerates the Supabase seed.
 
 ## Credits
 
-Exercise instructions and photos: [free-exercise-db](https://github.com/yuhonas/free-exercise-db) (Unlicense). Videos: [wger](https://wger.de) (CC BY-SA 4.0), streamed with attribution. Charts: [Vico](https://github.com/patrykandpatrick/vico) (Apache 2.0).
+Exercise instructions and photos come from [free-exercise-db](https://github.com/yuhonas/free-exercise-db) (Unlicense). Videos are from [wger](https://wger.de) (CC BY-SA 4.0), streamed with attribution. Charts use [Vico](https://github.com/patrykandpatrick/vico) (Apache 2.0). The app icon is the flexed biceps from [Noto Emoji](https://github.com/googlefonts/noto-emoji) (Apache 2.0).

@@ -45,6 +45,7 @@ import com.swoll.app.domain.Units
 import com.swoll.app.health.HealthConnectManager
 import com.swoll.app.ui.common.SectionCard
 import com.swoll.app.ui.common.appViewModel
+import com.swoll.app.update.UpdateState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -123,6 +124,7 @@ fun SettingsScreen(onApiKey: () -> Unit, onOnboarding: () -> Unit, onSync: () ->
             Text("Sync your training data to Supabase so Claude or Gemini can read it through the MCP server.")
             OutlinedButton(onClick = onSync) { Text("Sync settings") }
         }
+        UpdateCard(vm.c)
         OutlinedButton(onClick = onCredits) { Text("Credits and licences") }
         Spacer(Modifier.height(96.dp))
     }
@@ -181,5 +183,32 @@ fun CreditsScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
         SectionCard("Charts") { Text("Vico by Patryk Goworowski and Patrick Michalik, Apache 2.0.") }
         SectionCard("App icon") { Text("Flexed biceps from Noto Emoji by Google (github.com/googlefonts/noto-emoji), Apache 2.0.") }
         OutlinedButton(onClick = onBack) { Text("Back") }
+    }
+}
+
+@Composable
+private fun UpdateCard(c: AppContainer) {
+    val updater = c.updater
+    val state by updater.state.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+    SectionCard("App updates") {
+        Text("Version ${updater.currentVersion}.")
+        when (val s = state) {
+            UpdateState.Idle -> Unit
+            UpdateState.Checking -> Text("Checking...")
+            UpdateState.UpToDate -> Text("You're on the latest version.")
+            is UpdateState.Available -> Text("Version ${s.release.version} is available.")
+            is UpdateState.Downloading -> Text("Downloading ${s.release.version}...")
+            is UpdateState.Failed -> Text(s.message, color = MaterialTheme.colorScheme.error)
+        }
+        val available = state as? UpdateState.Available
+        if (available != null) {
+            Button(onClick = { scope.launch { updater.install(available.release) } }) { Text("Download and install") }
+        } else {
+            OutlinedButton(
+                onClick = { scope.launch { updater.check() } },
+                enabled = state !is UpdateState.Checking && state !is UpdateState.Downloading,
+            ) { Text("Check for updates") }
+        }
     }
 }

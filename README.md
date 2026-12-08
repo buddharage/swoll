@@ -67,13 +67,17 @@ The Progress tab shows:
 
 The plate calculator shows which plates go on each side of the bar for a target weight, and what the closest loadable weight is when you can't hit it exactly. Units are lb by default, with a kg switch in Settings.
 
+### Updates
+
+Swoll checks GitHub for a new release each time it opens and offers to install it. You can also check from Settings > App updates. The first time, Android asks you to allow Swoll to install apps; after that an update is one tap on Android's confirm screen.
+
 ### Cloud sync (optional)
 
 Sync backs your training data up to a Supabase project, so a reinstall or a new phone picks up where you left off.
 
 ## Setup
 
-1. On your phone, open [Releases](https://github.com/buddharage/swoll/releases), download the latest APK and open it. Allow installs from your browser when asked. Every release is signed with the same key, so new versions install over old ones and keep your data.
+1. On your phone, open [Releases](https://github.com/buddharage/swoll/releases), download the latest APK and open it. Allow installs from your browser when asked. Every release is signed with the same key, so new versions install over old ones and keep your data. You only do this once: from 0.3.0 on, the app updates itself (see Updates above).
 2. Settings > AI Coach > Add API key. Paste an Anthropic API key from the [Claude Console](https://console.anthropic.com/settings/keys) and tap "Save and test connection". The key is encrypted by the phone's secure hardware and never leaves the device except to call Anthropic. Coach messages are billed to that key.
 3. Today > Start onboarding chat.
 4. Today > Connect Health Connect, and allow the permissions you're comfortable with. Swoll reads sleep, resting heart rate, HRV, heart rate, steps and weight, and writes workouts and calories. Anything you don't allow is skipped.

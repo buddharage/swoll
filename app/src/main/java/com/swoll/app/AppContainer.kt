@@ -28,6 +28,7 @@ class AppContainer(val context: Context) {
     val coachExtras: com.swoll.app.coach.CoachExtras by lazy { com.swoll.app.coach.CoachExtras(this) }
     val settings: com.swoll.app.data.repo.SettingsRepository by lazy { com.swoll.app.data.repo.SettingsRepository(context) }
     val sync: com.swoll.app.sync.SyncService by lazy { com.swoll.app.sync.SyncService(settings, db.sync()) }
+    val updater: com.swoll.app.update.AppUpdater by lazy { com.swoll.app.update.AppUpdater(context) }
 
     /** Result of the workout just finished, shown once by the summary screen. */
     @Volatile var lastFinish: com.swoll.app.data.repo.FinishResult? = null

@@ -10,7 +10,10 @@ import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.ShowChart
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
@@ -96,6 +99,34 @@ fun SwollNav() {
             }
         }
         onDispose { app.container.coach.actions.navigate = {} }
+    }
+    var updatePrompt by remember { mutableStateOf<com.swoll.app.update.Release?>(null) }
+    LaunchedEffect(Unit) {
+        val updater = app.container.updater
+        updater.check(quiet = true)
+        updatePrompt = (updater.state.value as? com.swoll.app.update.UpdateState.Available)?.release
+    }
+    updatePrompt?.let { release ->
+        AlertDialog(
+            onDismissRequest = { updatePrompt = null },
+            title = { Text("Update available") },
+            text = {
+                val first = if (app.container.updater.canInstall()) "" else " The first time, Android asks you to allow Swoll to install apps; turn that on, come back, and tap Update again."
+                Text("Swoll ${release.version} is out. You're on ${app.container.updater.currentVersion}.$first")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val updater = app.container.updater
+                    if (updater.canInstall()) {
+                        updatePrompt = null
+                        app.appScope.launch { updater.install(release) }
+                    } else {
+                        updater.openInstallPermission()
+                    }
+                }) { Text("Update") }
+            },
+            dismissButton = { TextButton(onClick = { updatePrompt = null }) { Text("Later") } },
+        )
     }
     Scaffold(
         floatingActionButton = {

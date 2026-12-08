@@ -1,0 +1,315 @@
+package com.swoll.app.ui.workout
+
+import android.net.Uri
+import android.widget.MediaController
+import android.widget.VideoView
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.swoll.app.data.db.SetLogEntity
+import com.swoll.app.data.repo.LiveExercise
+import com.swoll.app.domain.LoadType
+import com.swoll.app.domain.Loading
+import com.swoll.app.domain.Units
+import com.swoll.app.domain.kgToUnit
+import com.swoll.app.domain.unitToKg
+import com.swoll.app.timer.RestTimer
+import com.swoll.app.ui.common.AssetImage
+import com.swoll.app.ui.common.SectionCard
+import com.swoll.app.ui.common.Stepper
+import com.swoll.app.ui.common.appViewModel
+import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
+
+@Composable
+fun WorkoutScreen(onFinished: () -> Unit, onExit: () -> Unit, modifier: Modifier = Modifier) {
+    val vm = appViewModel { WorkoutViewModel(it) }
+    val live by vm.live.collectAsStateWithLifecycle()
+    val units by vm.units.collectAsStateWithLifecycle()
+    val message by vm.message.collectAsStateWithLifecycle()
+    var confirmFinish by remember { mutableStateOf(false) }
+    var confirmDiscard by remember { mutableStateOf(false) }
+    val session = live
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val notifications = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+    ) {}
+    // The rest timer's lock-screen controls and end-of-rest alert need this on Android 13+.
+    LaunchedEffect(Unit) {
+        val perm = android.Manifest.permission.POST_NOTIFICATIONS
+        if (context.checkSelfPermission(perm) != android.content.pm.PackageManager.PERMISSION_GRANTED) notifications.launch(perm)
+    }
+
+    if (session == null) {
+        Column(modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("No workout in progress.")
+            Button(onClick = onExit) { Text("Back to Today") }
+        }
+        return
+    }
+
+    LazyColumn(modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(session.session.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                    ElapsedText(session.session.startedAt)
+                    if (session.session.readiness.name != "NORMAL") Text("Adjusted: ${session.session.readiness.label}", style = MaterialTheme.typography.labelMedium)
+                }
+                Button(onClick = { confirmFinish = true }) { Text("Finish") }
+            }
+        }
+        item { RestTimerBanner() }
+        message?.let { item { Text(it, color = MaterialTheme.colorScheme.error) } }
+        if (!session.session.warmupDone) item {
+            val custom by vm.customWarmup.collectAsStateWithLifecycle()
+            SectionCard("5-minute warm-up") {
+                if (custom != null) {
+                    Text(custom!!)
+                } else {
+                    vm.warmupDrills(session).forEach { d ->
+                        Text("${d.name} (${d.seconds}s)", fontWeight = FontWeight.Medium)
+                        Text(d.cue, style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (vm.hasCoach) OutlinedButton(onClick = vm::askCoachWarmup) { Text("Ask Coach for a custom warm-up") }
+                }
+                Button(onClick = vm::finishWarmup) { Text("Warm-up done") }
+            }
+        }
+        items(session.exercises, key = { it.entry.id }) { e ->
+            ExerciseCard(e, units, isCurrent = session.current?.entry?.id == e.entry.id, vm)
+        }
+        item {
+            TextButton(onClick = { confirmDiscard = true }) { Text("Discard workout") }
+            Spacer(Modifier.height(96.dp))
+        }
+    }
+
+    if (confirmFinish) AlertDialog(
+        onDismissRequest = { confirmFinish = false },
+        title = { Text("Finish workout?") },
+        text = { Text("It will be saved and written to Health Connect.") },
+        confirmButton = { TextButton(onClick = { confirmFinish = false; vm.finish(onFinished) }) { Text("Finish") } },
+        dismissButton = { TextButton(onClick = { confirmFinish = false }) { Text("Keep going") } },
+    )
+    if (confirmDiscard) AlertDialog(
+        onDismissRequest = { confirmDiscard = false },
+        title = { Text("Discard this workout?") },
+        text = { Text("Logged sets from this session will be removed.") },
+        confirmButton = { TextButton(onClick = { confirmDiscard = false; vm.discard(onExit) }) { Text("Discard") } },
+        dismissButton = { TextButton(onClick = { confirmDiscard = false }) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun ElapsedText(startedAt: Long) {
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(startedAt) { while (true) { now = System.currentTimeMillis(); delay(1_000) } }
+    val s = (now - startedAt) / 1000
+    Text("%d:%02d elapsed".format(s / 60, s % 60), style = MaterialTheme.typography.bodyMedium)
+}
+
+@Composable
+fun RestTimerBanner() {
+    val state by RestTimer.state.collectAsStateWithLifecycle()
+    val s = state ?: return
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(s) { while (true) { now = System.currentTimeMillis(); delay(250) } }
+    val remaining = s.remainingSeconds(now)
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
+        Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(if (s.finished || remaining == 0) "Rest over" else "Rest", style = MaterialTheme.typography.labelLarge)
+                Text("%d:%02d".format(remaining / 60, remaining % 60), style = MaterialTheme.typography.displaySmall)
+            }
+            OutlinedButton(onClick = { RestTimer.adjust(-15) }) { Text("-15s") }
+            Spacer(Modifier.width(6.dp))
+            OutlinedButton(onClick = { RestTimer.adjust(15) }) { Text("+15s") }
+            Spacer(Modifier.width(6.dp))
+            TextButton(onClick = RestTimer::stop) { Text("Skip") }
+        }
+    }
+}
+
+@Composable
+private fun ExerciseCard(e: LiveExercise, units: Units, isCurrent: Boolean, vm: WorkoutViewModel) {
+    var showCues by remember(e.entry.id) { mutableStateOf(false) }
+    var showVideo by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<SetLogEntity?>(null) }
+    val loaded = Loading.isLoaded(e.exercise.loadType)
+    val container = if (isCurrent) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surface
+
+    Card(colors = CardDefaults.cardColors(containerColor = container)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(e.exercise.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                    val weight = e.entry.targetWeightKg?.takeIf { loaded && it > 0 }?.let { " @ ${Loading.display(it, units)}" } ?: ""
+                    val unit = if (e.exercise.loadType == LoadType.TIMED) "s" else ""
+                    Text("${e.workingDone}/${e.entry.targetSets} sets  ·  ${e.entry.repLow}-${e.entry.repHigh}$unit$weight")
+                }
+                if (e.complete) Text("Done", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+            }
+            if (e.lastTime.any { !it.isWarmup }) {
+                Text(
+                    "Last time: " + e.lastTime.filter { !it.isWarmup }.joinToString { setText(it, units, loaded) },
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(selected = showCues, onClick = { showCues = !showCues }, label = { Text("Form cues") })
+                if (e.exercise.videoUrl != null) FilterChip(selected = false, onClick = { showVideo = true }, label = { Text("Watch video") })
+            }
+            if (showCues) FormCues(e)
+            e.sets.forEach { set ->
+                Text(
+                    (if (set.isWarmup) "Warm-up: " else "Set ${set.setIndex + 1}: ") + setText(set, units, loaded) + (set.rpe?.let { "  ·  RPE $it" } ?: ""),
+                    modifier = Modifier.fillMaxWidth().clickable { editing = set }.padding(vertical = 4.dp),
+                )
+            }
+            if (!e.complete && isCurrent) {
+                HorizontalDivider()
+                SetLogger(e, units, vm)
+            }
+        }
+    }
+
+    if (showVideo) AlertDialog(
+        onDismissRequest = { showVideo = false },
+        confirmButton = { TextButton(onClick = { showVideo = false }) { Text("Close") } },
+        title = { Text(e.exercise.name) },
+        text = {
+            Column {
+                AndroidView(
+                    factory = { ctx ->
+                        VideoView(ctx).apply {
+                            setMediaController(MediaController(ctx).also { it.setAnchorView(this) })
+                            setVideoURI(Uri.parse(e.exercise.videoUrl))
+                            setOnPreparedListener { it.isLooping = true; start() }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f),
+                )
+                Text("Video: ${e.exercise.videoAuthor} via wger.de, ${e.exercise.videoLicense}", style = MaterialTheme.typography.labelSmall)
+            }
+        },
+    )
+    editing?.let { set -> EditSetDialog(set, units, loaded, onDismiss = { editing = null }, vm = vm) }
+}
+
+@Composable
+private fun FormCues(e: LiveExercise) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        e.exercise.imagePaths.firstOrNull()?.let { AssetImage(it, e.exercise.name) }
+        Cue("Setup", e.exercise.setup)
+        Cue("Execution", e.exercise.execution)
+        Cue("Breathing", e.exercise.breathing)
+        Cue("Avoid", "1. ${e.exercise.mistake1}\n2. ${e.exercise.mistake2}")
+    }
+}
+
+@Composable
+private fun Cue(title: String, text: String) {
+    Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+    Text(text, style = MaterialTheme.typography.bodyMedium)
+}
+
+private fun setText(s: SetLogEntity, units: Units, loaded: Boolean) =
+    if (loaded && s.weightKg > 0) "${Loading.display(s.weightKg, units)} x ${s.reps}" else "${s.reps}"
+
+@Composable
+private fun SetLogger(e: LiveExercise, units: Units, vm: WorkoutViewModel) {
+    val prefill = vm.prefill(e)
+    val loaded = Loading.isLoaded(e.exercise.loadType)
+    val step = Loading.increment(e.exercise.loadType, units).takeIf { it > 0 } ?: if (units == Units.LB) 5.0 else 2.0
+    val key = e.sets.size
+    var weight by remember(e.entry.id, key) { mutableDoubleStateOf(kgToUnit(prefill.weightKg, units).roundTo(step)) }
+    var reps by remember(e.entry.id, key) { mutableIntStateOf(prefill.reps) }
+    var warmup by remember(e.entry.id, key) { mutableStateOf(prefill.isWarmup) }
+    var rpe by remember(e.entry.id, key) { mutableFloatStateOf(7f) }
+    val timed = e.exercise.loadType == LoadType.TIMED
+
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(selected = warmup, onClick = { warmup = !warmup }, label = { Text("Warm-up set") })
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+        if (loaded || (timed && weight > 0)) {
+            Stepper(if (units == Units.LB) "lb" else "kg", weight.fmt(), onMinus = { weight = (weight - step).coerceAtLeast(0.0) }, onPlus = { weight += step })
+        }
+        Stepper(if (timed) "seconds" else "reps", reps.toString(), onMinus = { reps = (reps - if (timed) 5 else 1).coerceAtLeast(0) }, onPlus = { reps += if (timed) 5 else 1 })
+    }
+    if (!warmup) {
+        Text("Effort (RPE): ${rpe.roundToInt()}/10  ·  ${rpeHint(rpe.roundToInt())}", style = MaterialTheme.typography.bodySmall)
+        Slider(value = rpe, onValueChange = { rpe = it }, valueRange = 1f..10f, steps = 8)
+    }
+    Button(
+        onClick = { vm.logSet(e, unitToKg(weight, units), reps, if (warmup) null else rpe.roundToInt(), warmup) },
+        modifier = Modifier.fillMaxWidth().height(56.dp),
+    ) { Text(if (warmup) "Log warm-up set" else "Log set ${e.workingDone + 1}") }
+}
+
+private fun rpeHint(rpe: Int) = when {
+    rpe >= 10 -> "couldn't do another rep"
+    rpe == 9 -> "1 rep left"
+    rpe == 8 -> "2 reps left"
+    rpe == 7 -> "3 reps left"
+    else -> "easy, lots left"
+}
+
+@Composable
+private fun EditSetDialog(set: SetLogEntity, units: Units, loaded: Boolean, onDismiss: () -> Unit, vm: WorkoutViewModel) {
+    val step = if (units == Units.LB) 5.0 else 2.5
+    var weight by remember { mutableDoubleStateOf(kgToUnit(set.weightKg, units).roundTo(0.5)) }
+    var reps by remember { mutableIntStateOf(set.reps) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Edit set") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (loaded) Stepper(if (units == Units.LB) "lb" else "kg", weight.fmt(), { weight = (weight - step).coerceAtLeast(0.0) }, { weight += step })
+                Stepper("reps", reps.toString(), { reps = (reps - 1).coerceAtLeast(0) }, { reps += 1 })
+            }
+        },
+        confirmButton = { TextButton(onClick = { vm.editSet(set.id, unitToKg(weight, units), reps, set.rpe); onDismiss() }) { Text("Save") } },
+        dismissButton = { TextButton(onClick = { vm.deleteSet(set.id); onDismiss() }) { Text("Delete set") } },
+    )
+}
+
+private fun Double.roundTo(step: Double) = (this / step).roundToInt() * step
+private fun Double.fmt() = if (this % 1.0 == 0.0) toInt().toString() else "%.1f".format(this)

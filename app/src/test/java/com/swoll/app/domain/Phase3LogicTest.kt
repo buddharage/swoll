@@ -1,0 +1,151 @@
+package com.swoll.app.domain
+
+import com.swoll.app.TestData
+import com.swoll.app.health.RecoverySnapshot
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.LocalDate
+
+class CalorieEstimatorTest {
+    @Test fun scalesWithWeightAndDuration() {
+        val a = CalorieEstimator.estimate(60.0, 70.0, Location.GYM, false)
+        val b = CalorieEstimator.estimate(60.0, 140.0, Location.GYM, false)
+        val c = CalorieEstimator.estimate(30.0, 70.0, Location.GYM, false)
+        assertEquals(a.totalKcal * 2, b.totalKcal, 1e-6)
+        assertEquals(a.totalKcal / 2, c.totalKcal, 1e-6)
+        assertTrue(a.activeKcal < a.totalKcal)
+        assertEquals(245.0, a.totalKcal, 1e-6)
+    }
+}
+
+class ReadinessEngineTest {
+    @Test fun dropsSetWhenSleepShortAndEnergyLow() {
+        val r = ReadinessEngine.assess(RecoverySnapshot(sleepMinutes = 5 * 60), null, null, energy = 2, soreness = 1)
+        assertEquals(ReadinessScale.REDUCE_SETS, r.scale)
+        assertEquals(2, ReadinessEngine.adjustSets(3, r.scale))
+    }
+
+    @Test fun noChangeWhenMetricsMissing() {
+        assertEquals(ReadinessScale.NORMAL, ReadinessEngine.assess(RecoverySnapshot(), null, null, energy = 3, soreness = 2).scale)
+    }
+
+    @Test fun reducesLoadWhenEverythingIsBad() {
+        val r = ReadinessEngine.assess(RecoverySnapshot(sleepMinutes = 300, restingHeartRate = 70.0, hrvRmssdMs = 30.0), 60.0, 45.0, 1, 5)
+        assertEquals(ReadinessScale.REDUCE_LOAD, r.scale)
+        val w = ReadinessEngine.adjustWeightKg(unitToKg(100.0, Units.LB), r.scale, LoadType.DUMBBELL, Units.LB)
+        assertEquals(90.0, kgToUnit(w, Units.LB), 0.01)
+    }
+}
+
+class WorkoutSummaryBuilderTest {
+    private val lib = TestData.library.associateBy { it.id }
+
+    @Test fun detectsWeightAndRepPrs() {
+        val past = listOf(
+            TestData.set("dumbbell_bench_press", 10.0, 10, sessionId = "old"),
+            TestData.set("goblet_squat", 12.0, 8, sessionId = "old"),
+        )
+        val now = listOf(
+            TestData.set("dumbbell_bench_press", 12.0, 8, sessionId = "new"),
+            TestData.set("goblet_squat", 12.0, 11, sessionId = "new"),
+        )
+        val s = WorkoutSummaryBuilder.build(now, past + now, lib, 45)
+        assertEquals(setOf("dumbbell_bench_press" to PersonalRecord.Kind.WEIGHT, "goblet_squat" to PersonalRecord.Kind.REPS), s.prs.map { it.exerciseId to it.kind }.toSet())
+    }
+
+    @Test fun noPrOnFirstEverSession() {
+        val now = listOf(TestData.set("dumbbell_bench_press", 12.0, 8, sessionId = "new"))
+        assertTrue(WorkoutSummaryBuilder.build(now, now, lib, 30).prs.isEmpty())
+    }
+
+    @Test fun sumsVolumeExcludingWarmups() {
+        val sets = listOf(
+            TestData.set("goblet_squat", 10.0, 10),
+            TestData.set("goblet_squat", 5.0, 10, warmup = true),
+        )
+        val s = WorkoutSummaryBuilder.build(sets, emptyList(), lib, 10)
+        assertEquals(100.0, s.totalVolumeKg, 1e-9)
+        assertEquals(1, s.workingSets)
+        assertTrue(Muscle.QUADS in s.musclesTrained)
+    }
+}
+
+class VolumeAnalyzerTest {
+    @Test fun flagsUnderAndOverTrainedMuscles() {
+        val lib = TestData.library.associateBy { it.id }
+        val sets = (0 until 21).map { TestData.set("dumbbell_bench_press", 10.0, 10, it) }
+        val v = VolumeAnalyzer.weekly(sets, lib).associateBy { it.muscle }
+        assertEquals(MuscleVolume.Status.OVER, v.getValue(Muscle.CHEST).status)
+        assertEquals(MuscleVolume.Status.OK, v.getValue(Muscle.TRICEPS).status)
+        assertEquals(MuscleVolume.Status.UNDER, v.getValue(Muscle.QUADS).status)
+    }
+}
+
+class WarmupRoutineBuilderTest {
+    @Test fun matchesDayPatternsAndFitsFiveMinutes() {
+        val drills = WarmupRoutineBuilder.build(listOf(MovementPattern.SQUAT, MovementPattern.HORIZONTAL_PUSH, MovementPattern.VERTICAL_PULL))
+        assertEquals(300, drills.sumOf { it.seconds })
+        assertTrue(drills.any { it.name.contains("squat", ignoreCase = true) })
+        assertTrue(drills.any { it.name.contains("Lat stretch") })
+    }
+}
+
+class TipBuilderTest {
+    private val lib = TestData.library.associateBy { it.id }
+
+    @Test fun suggestsHoldingWeightAfterHighRpe() {
+        val sets = listOf(TestData.set("goblet_squat", 12.0, 10, rpe = 10))
+        val tip = TipBuilder.tip(sets, lib, mapOf("goblet_squat" to 8..12), emptyList(), Units.LB)
+        assertTrue(tip, tip.contains("Goblet Squat") && tip.contains("same weight"))
+    }
+
+    @Test fun congratulatesEarnedIncrease() {
+        val sets = (0 until 3).map { TestData.set("goblet_squat", 12.0, 12, it, rpe = 8) }
+        val tip = TipBuilder.tip(sets, lib, mapOf("goblet_squat" to 8..12), emptyList(), Units.LB)
+        assertTrue(tip, tip.contains("Add 5 lb"))
+    }
+}
+
+class SetPrefillTest {
+    @Test fun prefillsFromPreviousSession() {
+        val last = listOf(TestData.set("goblet_squat", 12.0, 10, 0), TestData.set("goblet_squat", 12.0, 9, 1))
+        val p = SetPrefill.next(12.0, 8, 12, emptyList(), last, emptyList())
+        assertEquals(12.0, p.weightKg, 0.0)
+        assertEquals(10, p.reps)
+        assertFalse(p.isWarmup)
+    }
+
+    @Test fun resetsRepsAfterWeightIncrease() {
+        val last = listOf(TestData.set("goblet_squat", 12.0, 12, 0))
+        assertEquals(8, SetPrefill.next(14.0, 8, 12, emptyList(), last, emptyList()).reps)
+    }
+
+    @Test fun offersWarmupsFirstThenRepeatsLastSet() {
+        val warmups = listOf(WarmupSet(20.0, 8))
+        assertTrue(SetPrefill.next(40.0, 5, 8, emptyList(), emptyList(), warmups).isWarmup)
+        val done = listOf(TestData.set("x", 20.0, 8, warmup = true), TestData.set("x", 40.0, 6, 0))
+        val p = SetPrefill.next(40.0, 5, 8, done, emptyList(), warmups)
+        assertEquals(6, p.reps)
+        assertFalse(p.isWarmup)
+    }
+
+    @Test fun completingWorkingSetStartsTimer() {
+        assertTrue(SetPrefill.startsRestTimer(isWarmup = false))
+        assertFalse(SetPrefill.startsRestTimer(isWarmup = true))
+    }
+}
+
+class StreakTest {
+    private val today = LocalDate.of(2026, 12, 9) // a Wednesday
+
+    @Test fun countsConsecutiveWeeks() {
+        val dates = listOf(today, today.minusWeeks(1), today.minusWeeks(2), today.minusWeeks(4))
+        assertEquals(3, Streak.weeks(dates, today))
+    }
+
+    @Test fun currentWeekWithoutWorkoutDoesNotBreakStreak() {
+        assertEquals(2, Streak.weeks(listOf(today.minusWeeks(1), today.minusWeeks(2)), today))
+    }
+}

@@ -22,17 +22,21 @@ class ProgramRepository(private val db: SwollDatabase) {
     }
 
     /** Replaces the active program. Unknown exercise ids are rejected before anything is written. */
-    suspend fun save(spec: ProgramSpec, source: ProgramSource): ProgramEntity {
+    /**
+     * @param stamp updatedAt for the new rows. Seeded rows use 0 so that after a reinstall the user's
+     * synced program always wins over the starter one.
+     */
+    suspend fun save(spec: ProgramSpec, source: ProgramSource, stamp: Long? = null): ProgramEntity {
         require(spec.days.isNotEmpty()) { "A program needs at least one day" }
         val ids = spec.days.flatMap { d -> d.slots.map { it.exerciseId } }.distinct()
         val exercises = db.exercises().byIds(ids).associateBy { it.id }
         val unknown = ids.filterNot { it in exercises }
         require(unknown.isEmpty()) { "Unknown exercise ids: ${unknown.joinToString()}" }
 
-        val now = System.currentTimeMillis()
+        val now = stamp ?: System.currentTimeMillis()
         val program = ProgramEntity(
             name = spec.name, description = spec.description, weeks = spec.weeks,
-            isActive = true, source = source, createdAt = now, updatedAt = now,
+            isActive = true, source = source, createdAt = System.currentTimeMillis(), updatedAt = now,
         )
         db.withTransaction {
             db.programs().deactivateAll(now)

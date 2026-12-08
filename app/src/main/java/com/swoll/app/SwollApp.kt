@@ -20,6 +20,9 @@ class SwollApp : Application() {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
-        seeded = appScope.launch { container.seed() }
+        seeded = appScope.launch {
+            container.seed()
+            container.sync.syncIfSignedIn()
+        }
     }
 }

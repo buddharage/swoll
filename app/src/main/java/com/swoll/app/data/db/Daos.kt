@@ -203,3 +203,42 @@ interface ChatDao {
     @Query("DELETE FROM chat_messages WHERE conversation = :conversation")
     suspend fun clear(conversation: String)
 }
+
+/** Rows changed since a timestamp, and raw upserts, for two-way sync. Library and chat never sync. */
+@Dao
+interface SyncDao {
+    @Query("SELECT * FROM user_profile WHERE updatedAt > :since") suspend fun profile(since: Long): List<UserProfileEntity>
+    @Query("SELECT * FROM location_equipment WHERE updatedAt > :since") suspend fun locationEquipment(since: Long): List<LocationEquipmentEntity>
+    @Query("SELECT * FROM programs WHERE updatedAt > :since") suspend fun programs(since: Long): List<ProgramEntity>
+    @Query("SELECT * FROM program_days WHERE updatedAt > :since") suspend fun programDays(since: Long): List<ProgramDayEntity>
+    @Query("SELECT * FROM program_slots WHERE updatedAt > :since") suspend fun programSlots(since: Long): List<ProgramSlotEntity>
+    @Query("SELECT * FROM workout_sessions WHERE updatedAt > :since") suspend fun sessions(since: Long): List<WorkoutSessionEntity>
+    @Query("SELECT * FROM session_exercises WHERE updatedAt > :since") suspend fun sessionExercises(since: Long): List<SessionExerciseEntity>
+    @Query("SELECT * FROM set_logs WHERE updatedAt > :since") suspend fun setLogs(since: Long): List<SetLogEntity>
+    @Query("SELECT * FROM readiness_checkins WHERE updatedAt > :since") suspend fun checkIns(since: Long): List<ReadinessCheckInEntity>
+    @Query("SELECT * FROM daily_recovery WHERE updatedAt > :since") suspend fun recovery(since: Long): List<DailyRecoveryEntity>
+
+    @Upsert suspend fun upsertProfile(rows: List<UserProfileEntity>)
+    @Upsert suspend fun upsertLocationEquipment(rows: List<LocationEquipmentEntity>)
+    @Upsert suspend fun upsertPrograms(rows: List<ProgramEntity>)
+    @Upsert suspend fun upsertProgramDays(rows: List<ProgramDayEntity>)
+    @Upsert suspend fun upsertProgramSlots(rows: List<ProgramSlotEntity>)
+    @Upsert suspend fun upsertSessions(rows: List<WorkoutSessionEntity>)
+    @Upsert suspend fun upsertSessionExercises(rows: List<SessionExerciseEntity>)
+    @Upsert suspend fun upsertSetLogs(rows: List<SetLogEntity>)
+    @Upsert suspend fun upsertCheckIns(rows: List<ReadinessCheckInEntity>)
+    @Upsert suspend fun upsertRecovery(rows: List<DailyRecoveryEntity>)
+
+    @Query("SELECT * FROM programs WHERE isActive = 1 AND deletedAt IS NULL") suspend fun activePrograms(): List<ProgramEntity>
+
+    @Query("SELECT updatedAt FROM user_profile WHERE id = :id") suspend fun profileStamp(id: String): Long?
+    @Query("SELECT updatedAt FROM location_equipment WHERE id = :id") suspend fun locationEquipmentStamp(id: String): Long?
+    @Query("SELECT updatedAt FROM programs WHERE id = :id") suspend fun programStamp(id: String): Long?
+    @Query("SELECT updatedAt FROM program_days WHERE id = :id") suspend fun programDayStamp(id: String): Long?
+    @Query("SELECT updatedAt FROM program_slots WHERE id = :id") suspend fun programSlotStamp(id: String): Long?
+    @Query("SELECT updatedAt FROM workout_sessions WHERE id = :id") suspend fun sessionStamp(id: String): Long?
+    @Query("SELECT updatedAt FROM session_exercises WHERE id = :id") suspend fun sessionExerciseStamp(id: String): Long?
+    @Query("SELECT updatedAt FROM set_logs WHERE id = :id") suspend fun setLogStamp(id: String): Long?
+    @Query("SELECT updatedAt FROM readiness_checkins WHERE id = :id") suspend fun checkInStamp(id: String): Long?
+    @Query("SELECT updatedAt FROM daily_recovery WHERE id = :id") suspend fun recoveryStamp(id: String): Long?
+}

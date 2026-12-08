@@ -1,0 +1,64 @@
+package com.swoll.app.ui.workout
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.swoll.app.AppContainer
+import com.swoll.app.data.repo.LiveExercise
+import com.swoll.app.data.repo.LiveSession
+import com.swoll.app.domain.SetPrefill
+import com.swoll.app.domain.Units
+import com.swoll.app.domain.WarmupRoutineBuilder
+import com.swoll.app.timer.RestTimer
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+class WorkoutViewModel(private val c: AppContainer) : ViewModel() {
+    val live: StateFlow<LiveSession?> = c.workouts.observeLive().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+    val units: StateFlow<Units> = c.profile.observe().map { it.units }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), Units.LB)
+    val message = MutableStateFlow<String?>(null)
+    val customWarmup = MutableStateFlow<String?>(null)
+    val hasCoach: Boolean get() = c.apiKeys.hasKey
+
+    fun askCoachWarmup() = viewModelScope.launch {
+        message.value = "Asking Coach..."
+        customWarmup.value = c.coachExtras.warmup()
+        message.value = if (customWarmup.value == null) "Coach couldn't answer; use the standard warm-up." else null
+    }
+
+    fun warmupDrills(session: LiveSession) = WarmupRoutineBuilder.build(session.exercises.map { it.exercise.pattern })
+
+    fun prefill(e: LiveExercise) = SetPrefill.next(
+        e.entry.targetWeightKg, e.entry.repLow, e.entry.repHigh, e.sets, e.lastTime, e.warmups,
+    )
+
+    fun finishWarmup() = viewModelScope.launch { c.workouts.markWarmupDone() }
+
+    fun logSet(e: LiveExercise, weightKg: Double, reps: Int, rpe: Int?, isWarmup: Boolean) = viewModelScope.launch {
+        runCatching { c.workouts.logSet(e.entry.id, weightKg, reps, rpe, isWarmup) }
+            .onSuccess { if (SetPrefill.startsRestTimer(isWarmup)) RestTimer.start(c.context, e.exercise.name, e.restSeconds) }
+            .onFailure { message.value = it.message }
+    }
+
+    fun editSet(id: String, weightKg: Double, reps: Int, rpe: Int?) = viewModelScope.launch {
+        runCatching { c.workouts.editSet(id, weightKg, reps, rpe) }.onFailure { message.value = it.message }
+    }
+
+    fun deleteSet(id: String) = viewModelScope.launch { c.workouts.deleteSet(id) }
+
+    fun finish(onDone: () -> Unit) = viewModelScope.launch {
+        runCatching { c.workouts.finish() }
+            .onSuccess {
+                c.lastFinish = it; RestTimer.stop(); onDone()
+                c.sync.syncIfSignedIn()
+            }
+            .onFailure { message.value = it.message }
+    }
+
+    fun discard(onDone: () -> Unit) = viewModelScope.launch {
+        c.workouts.discard(); RestTimer.stop(); onDone()
+    }
+}

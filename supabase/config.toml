@@ -1,0 +1,4 @@
+# Only the settings this repo deploys. Do not run `supabase config push` with this file against a shared
+# project: it would overwrite that project's other settings. Deploy with `supabase functions deploy mcp`.
+[functions.mcp]
+verify_jwt = false

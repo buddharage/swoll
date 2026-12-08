@@ -33,6 +33,7 @@ abstract class SwollDatabase : RoomDatabase() {
     abstract fun sets(): SetLogDao
     abstract fun recovery(): RecoveryDao
     abstract fun chat(): ChatDao
+    abstract fun sync(): SyncDao
 
     companion object {
         fun build(context: Context): SwollDatabase =

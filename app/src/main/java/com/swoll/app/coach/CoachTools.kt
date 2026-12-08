@@ -1,0 +1,218 @@
+package com.swoll.app.coach
+
+import com.swoll.app.data.db.DaySpec
+import com.swoll.app.data.db.ProgramSpec
+import com.swoll.app.data.db.SlotSpec
+import com.swoll.app.domain.Equipment
+import com.swoll.app.domain.Location
+import com.swoll.app.domain.MovementPattern
+import com.swoll.app.domain.Units
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+
+class CoachTool(
+    val name: String,
+    val description: String,
+    val schema: Map<String, Any>,
+    /** Shown to the user as a confirm card before it runs. */
+    val needsConfirmation: Boolean = false,
+    /**
+     * Grammar-constrained inputs. The API caps a request at 20 strict tools and 24 optional parameters
+     * across them, so only tools that change data are strict; the rest are validated when they run.
+     */
+    val strict: Boolean = false,
+    val run: suspend (JsonObject) -> JsonElement,
+)
+
+/** JSON Schema builders for strict tools: every object closes with additionalProperties=false. */
+object Schema {
+    fun obj(props: Map<String, Map<String, Any>>, required: List<String> = emptyList()): Map<String, Any> {
+        require(props.keys.containsAll(required)) { "required lists unknown properties" }
+        return mapOf("type" to "object", "properties" to props, "required" to required, "additionalProperties" to false)
+    }
+    fun str(d: String) = mapOf("type" to "string", "description" to d)
+    fun enumOf(d: String, values: List<String>) = mapOf("type" to "string", "description" to d, "enum" to values)
+    fun int(d: String) = mapOf("type" to "integer", "description" to d)
+    fun num(d: String) = mapOf("type" to "number", "description" to d)
+    fun bool(d: String) = mapOf("type" to "boolean", "description" to d)
+    fun arr(d: String, items: Map<String, Any>) = mapOf("type" to "array", "description" to d, "items" to items)
+}
+
+interface ToolRegistry {
+    val byName: Map<String, CoachTool>
+    fun describe(tool: CoachTool, input: JsonObject): String
+}
+
+/** Tool definitions and dispatch. Names and argument shapes match the MCP server where they overlap. */
+class CoachTools(private val a: AppActions) : ToolRegistry {
+
+    private val locations = Location.entries.map { it.name }
+    private val patterns = MovementPattern.entries.map { it.name }
+    private val equipment = Equipment.entries.map { it.name }
+    private val screens = listOf("today", "workout", "progress", "tools", "settings")
+
+    val all: List<CoachTool> = listOf(
+        CoachTool("get_profile", "Read the user's profile: goals, schedule, injuries, units, body weight and the equipment available at each location. Call this before giving personalised advice if you haven't this conversation.",
+            Schema.obj(emptyMap())) { a.profile() },
+        CoachTool("get_today_plan", "Read the next program day as it would run at a location, after automatic equipment substitutions and progression. Call when the user asks what's on today or before starting a workout.",
+            Schema.obj(mapOf("location" to Schema.enumOf("Location; omit for the current one.", locations)))) { a.todayPlan(it.loc("location")) },
+        CoachTool("get_program", "Read the whole active program with day_id and slot_id values. Call before editing the program.",
+            Schema.obj(emptyMap())) { a.program() },
+        CoachTool("get_exercise_history", "Read recent working sets for one exercise, newest session first. Weights are in the user's units.",
+            Schema.obj(mapOf("exercise_id" to Schema.str("Exercise id from the library."), "limit_sessions" to Schema.int("Sessions to return, 1 to 20. Default 5.")), listOf("exercise_id"))) {
+            a.exerciseHistory(it.req("exercise_id"), it.int("limit_sessions") ?: 5)
+        },
+        CoachTool("get_personal_records", "Read the heaviest set and most reps ever logged for every exercise the user has done.",
+            Schema.obj(emptyMap())) { a.personalRecords() },
+        CoachTool("get_weekly_volume", "Read this week's working sets per muscle with UNDER/OK/OVER flags (target 6 to 20).",
+            Schema.obj(emptyMap())) { a.weeklyVolume() },
+        CoachTool("get_recovery", "Read today's sleep, resting heart rate, HRV and steps from Health Connect, with 14-day averages.",
+            Schema.obj(emptyMap())) { a.recovery() },
+        CoachTool("search_exercises", "Search the exercise library. Only exercise_id values returned here (or by other tools) are valid anywhere else.",
+            Schema.obj(mapOf(
+                "query" to Schema.str("Words in the name or a muscle, e.g. 'row' or 'glutes'."),
+                "pattern" to Schema.enumOf("Movement pattern filter.", patterns),
+                "location" to Schema.enumOf("Only exercises possible with that location's equipment.", locations),
+                "joint_friendly_only" to Schema.bool("Only exercises that are easy on the joints."),
+            ))) { a.searchExercises(it.str("query"), it.str("pattern")?.let(MovementPattern::valueOf), it.loc("location"), it.bool("joint_friendly_only") ?: false) },
+        CoachTool("get_form_cues", "Read the setup, execution, breathing cues and two common beginner mistakes for an exercise. Call when the user asks to check their form.",
+            Schema.obj(mapOf("exercise_id" to Schema.str("Exercise id.")), listOf("exercise_id"))) { a.formCues(it.req("exercise_id")) },
+        CoachTool("get_live_workout", "Read the workout in progress: session_exercise_id values, targets, logged sets with set_id, and elapsed minutes. Call before any in-workout change.",
+            Schema.obj(emptyMap())) { a.liveWorkout() },
+        CoachTool("find_alternatives", "List ranked swap options for an exercise in the live workout that use what's available. Use joint_friendly_only when something hurts or feels awkward, and unavailable_equipment when a machine or bench is taken.",
+            Schema.obj(mapOf(
+                "session_exercise_id" to Schema.str("From get_live_workout."),
+                "joint_friendly_only" to Schema.bool("Only joint-friendly options."),
+                "unavailable_equipment" to Schema.arr("Equipment that's taken or missing right now.", Schema.enumOf("Equipment", equipment)),
+            ), listOf("session_exercise_id"))) {
+            a.alternatives(it.req("session_exercise_id"), it.bool("joint_friendly_only") ?: false, it.equipment("unavailable_equipment") ?: emptySet())
+        },
+
+        CoachTool("save_profile", "Update the user's profile and equipment. During onboarding call it once you know their goals, schedule and equipment, with mark_onboarded true. Only include fields you're changing.",
+            Schema.obj(mapOf(
+                "name" to Schema.str("First name."),
+                "goals" to Schema.str("Goals in the user's words."),
+                "days_per_week" to Schema.int("Training days per week, 1 to 7."),
+                "session_minutes" to Schema.int("Typical session length in minutes."),
+                "injuries" to Schema.str("Injuries or mobility limits; empty string if none."),
+                "units" to Schema.enumOf("Weight units.", listOf("lb", "kg")),
+                "body_weight" to Schema.num("Body weight in the units given or the user's current units."),
+                "home_equipment" to Schema.arr("Full list of equipment at home.", Schema.enumOf("Equipment", equipment)),
+                "gym_equipment" to Schema.arr("Full list of equipment at the gym.", Schema.enumOf("Equipment", equipment)),
+                "mark_onboarded" to Schema.bool("True once onboarding is complete."),
+            ))) {
+            a.saveProfile(ProfileUpdate(
+                name = it.str("name"), goals = it.str("goals"), daysPerWeek = it.int("days_per_week"),
+                sessionMinutes = it.int("session_minutes"), injuries = it.str("injuries"),
+                units = it.str("units")?.let { u -> if (u == "kg") Units.KG else Units.LB },
+                bodyWeight = it.num("body_weight"), homeEquipment = it.equipment("home_equipment"),
+                gymEquipment = it.equipment("gym_equipment"), markOnboarded = it.bool("mark_onboarded"),
+            ))
+        },
+        CoachTool("save_program", "Replace the active training program. The user confirms before it is saved. Every exercise_id must come from search_exercises. Use gym-equipment exercises; the app swaps them automatically at home.",
+            Schema.obj(mapOf(
+                "name" to Schema.str("Program name, e.g. 'Beginner Full Body (3 days)'."),
+                "description" to Schema.str("One or two sentences on how to run it."),
+                "weeks" to Schema.int("Length in weeks, 1 to 52."),
+                "days" to Schema.arr("Training days in rotation order.", Schema.obj(mapOf(
+                    "name" to Schema.str("e.g. 'Day A'."),
+                    "focus" to Schema.str("Short description."),
+                    "slots" to Schema.arr("Exercises in order.", Schema.obj(mapOf(
+                        "exercise_id" to Schema.str("Library id."),
+                        "sets" to Schema.int("Working sets, 1 to 8."),
+                        "rep_low" to Schema.int("Bottom of the rep range (seconds for holds and carries)."),
+                        "rep_high" to Schema.int("Top of the rep range."),
+                        "notes" to Schema.str("Optional cue for this slot."),
+                    ), listOf("exercise_id", "sets", "rep_low", "rep_high"))),
+                ), listOf("name", "slots"))),
+            ), listOf("name", "weeks", "days")), needsConfirmation = true, strict = true) { a.saveProgram(it.programSpec()) },
+        CoachTool("edit_program_slot", "Change one exercise slot in the program (exercise, sets or rep range). Get slot_id from get_program.",
+            Schema.obj(mapOf(
+                "slot_id" to Schema.str("From get_program."),
+                "exercise_id" to Schema.str("New exercise id."),
+                "sets" to Schema.int("Working sets."),
+                "rep_low" to Schema.int("Bottom of rep range."),
+                "rep_high" to Schema.int("Top of rep range."),
+            ), listOf("slot_id")), strict = true) {
+            a.editProgramSlot(it.req("slot_id"), it.str("exercise_id"), it.int("sets"), it.int("rep_low"), it.int("rep_high"))
+        },
+        CoachTool("set_location", "Switch where the user is training; the plan re-substitutes exercises for that equipment.",
+            Schema.obj(mapOf("location" to Schema.enumOf("Location.", locations)), listOf("location")), strict = true) { a.setLocation(it.loc("location")!!) },
+        CoachTool("start_workout", "Start today's workout and open the workout screen.",
+            Schema.obj(mapOf("location" to Schema.enumOf("Location; omit for the current one.", locations))), strict = true) { a.startWorkout(it.loc("location")) },
+        CoachTool("log_set", "Log a set in the live workout. Weight is in the user's units (0 for bodyweight); for holds and carries reps means seconds.",
+            Schema.obj(mapOf(
+                "session_exercise_id" to Schema.str("From get_live_workout."),
+                "weight" to Schema.num("Weight in the user's units."),
+                "reps" to Schema.int("Reps completed."),
+                "rpe" to Schema.int("Effort 1 to 10, if the user said."),
+                "warmup" to Schema.bool("True for a warm-up set."),
+            ), listOf("session_exercise_id", "weight", "reps")), strict = true) {
+            a.logSet(it.req("session_exercise_id"), it.num("weight") ?: 0.0, it.int("reps") ?: 0, it.int("rpe"), it.bool("warmup") ?: false)
+        },
+        CoachTool("edit_set", "Correct a logged set. Get set_id from get_live_workout.",
+            Schema.obj(mapOf(
+                "set_id" to Schema.str("Set id."), "weight" to Schema.num("Weight in the user's units."),
+                "reps" to Schema.int("Reps."), "rpe" to Schema.int("Effort 1 to 10."),
+            ), listOf("set_id")), strict = true) { a.editSet(it.req("set_id"), it.num("weight"), it.int("reps"), it.int("rpe")) },
+        CoachTool("swap_exercise", "Swap an exercise in the live workout for the rest of the session. Sets already done stay recorded under the original exercise.",
+            Schema.obj(mapOf("session_exercise_id" to Schema.str("From get_live_workout."), "exercise_id" to Schema.str("Replacement from find_alternatives.")),
+                listOf("session_exercise_id", "exercise_id")), strict = true) { a.swapExercise(it.req("session_exercise_id"), it.req("exercise_id")) },
+        CoachTool("compress_workout", "Trim the rest of the live workout to fit the time left: drops accessories first, then extra sets of main lifts. Finished sets are never touched.",
+            Schema.obj(mapOf("minutes_left" to Schema.int("Minutes the user has left.")), listOf("minutes_left")), strict = true) { a.compressWorkout(it.int("minutes_left") ?: 20) },
+        CoachTool("finish_workout", "End and save the live workout, write it to Health Connect and show the summary. The user confirms first.",
+            Schema.obj(emptyMap()), needsConfirmation = true, strict = true) { a.finishWorkout() },
+        CoachTool("start_rest_timer", "Start the rest countdown with lock-screen controls.",
+            Schema.obj(mapOf("seconds" to Schema.int("10 to 600."), "label" to Schema.str("What's next, e.g. 'Goblet Squat set 3'.")), listOf("seconds")), strict = true) {
+            a.startRestTimer(it.int("seconds") ?: 90, it.str("label") ?: "Next set")
+        },
+        CoachTool("set_units", "Switch weight units.",
+            Schema.obj(mapOf("units" to Schema.enumOf("Units.", listOf("lb", "kg"))), listOf("units")), strict = true) { a.setUnits(if (it.str("units") == "kg") Units.KG else Units.LB) },
+        CoachTool("open_screen", "Navigate the app to a screen.",
+            Schema.obj(mapOf("screen" to Schema.enumOf("Screen.", screens)), listOf("screen")), strict = true) { a.openScreen(it.req("screen")) },
+    )
+
+    override val byName: Map<String, CoachTool> = all.associateBy { it.name }
+
+    /** One line for a confirm card, from the tool and its input. */
+    override fun describe(tool: CoachTool, input: JsonObject): String = when (tool.name) {
+        "save_program" -> runCatching { input.programSpec() }.getOrNull()?.let { p ->
+            "Replace your program with \"${p.name}\": ${p.days.size} days a week for ${p.weeks} weeks (" +
+                p.days.joinToString("; ") { d -> "${d.name}: ${d.slots.size} exercises" } + ")."
+        } ?: "Replace your program."
+        "finish_workout" -> "Finish and save this workout."
+        else -> tool.name
+    }
+}
+
+private fun JsonObject.req(k: String): String = requireNotNull(str(k)) { "$k is required" }
+private fun JsonObject.int(k: String): Int? = (this[k] as? JsonPrimitive)?.intOrNull
+private fun JsonObject.num(k: String): Double? = (this[k] as? JsonPrimitive)?.doubleOrNull
+private fun JsonObject.bool(k: String): Boolean? = (this[k] as? JsonPrimitive)?.booleanOrNull
+private fun JsonObject.loc(k: String): Location? = str(k)?.let(Location::valueOf)
+private fun JsonObject.equipment(k: String): Set<Equipment>? =
+    (this[k] as? JsonArray)?.map { Equipment.valueOf(it.jsonPrimitive.content) }?.toSet()
+
+internal fun JsonObject.programSpec(): ProgramSpec = ProgramSpec(
+    name = req("name"),
+    description = str("description") ?: "",
+    weeks = int("weeks") ?: 8,
+    days = getValue("days").jsonArray.map { d ->
+        val day = d.jsonObject
+        DaySpec(
+            name = day.req("name"), focus = day.str("focus") ?: "",
+            slots = day.getValue("slots").jsonArray.map { s ->
+                val o = s.jsonObject
+                SlotSpec(o.req("exercise_id"), o.int("sets") ?: 3, o.int("rep_low") ?: 8, o.int("rep_high") ?: 12, o.str("notes") ?: "")
+            },
+        )
+    },
+)

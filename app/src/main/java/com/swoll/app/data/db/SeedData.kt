@@ -44,11 +44,12 @@ class Seeder(
 ) {
     suspend fun run() {
         db.exercises().upsertAll(SeedData.parseExercises(readAsset("exercises.json")))
-        if (db.profile().get() == null) db.profile().upsert(UserProfileEntity())
+        // Seeded rows carry updatedAt = 0 so cloud data restored by sync always replaces them.
+        if (db.profile().get() == null) db.profile().upsert(UserProfileEntity(updatedAt = 0))
         if (db.profile().locationEquipment().isEmpty()) {
             db.profile().upsertLocationEquipment(
                 Location.entries.map {
-                    LocationEquipmentEntity(id = it.name, location = it, equipment = EquipmentDefaults.forLocation(it))
+                    LocationEquipmentEntity(id = it.name, location = it, equipment = EquipmentDefaults.forLocation(it), updatedAt = 0)
                 },
             )
         }

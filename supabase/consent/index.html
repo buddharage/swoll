@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<!--
+  OAuth consent screen for the Swoll MCP server. Supabase Auth sends MCP clients (Claude, Gemini CLI) here as
+  <Site URL>/oauth/consent?authorization_id=...  Host this file at that path. The URL and publishable key below
+  are public values (the same ones the app uses); row-level security protects the data.
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Swoll: connect an assistant</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 420px; margin: 48px auto; padding: 0 16px; color: #1b1b1b; }
+    h1 { font-size: 1.4rem; }
+    input, button { font: inherit; width: 100%; padding: 10px; margin: 6px 0; box-sizing: border-box; }
+    button { border: 0; border-radius: 8px; background: #2e7d32; color: #fff; cursor: pointer; }
+    button.secondary { background: #e0e0e0; color: #1b1b1b; }
+    .error { color: #b00020; }
+    [hidden] { display: none; }
+  </style>
+</head>
+<body>
+  <h1>Swoll</h1>
+  <p id="status">Loading…</p>
+
+  <form id="login" hidden>
+    <p>Sign in with the account you use for Swoll sync.</p>
+    <input id="email" type="email" placeholder="Email" autocomplete="email" required>
+    <input id="password" type="password" placeholder="Password" autocomplete="current-password" required>
+    <button type="submit">Sign in</button>
+  </form>
+
+  <section id="consent" hidden>
+    <p><strong id="client"></strong> wants to read and update your Swoll training data (profile, program, workouts and daily recovery summary).</p>
+    <p id="scope"></p>
+    <button id="approve">Allow</button>
+    <button id="deny" class="secondary">Deny</button>
+  </section>
+
+  <script type="module">
+    import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.120.0'
+
+    const SUPABASE_URL = 'https://fpcjaupdzamjuvkvqdgz.supabase.co'
+    const SUPABASE_PUBLISHABLE_KEY = '__SUPABASE_PUBLISHABLE_KEY__'
+
+    const supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY)
+    const $ = (id) => document.getElementById(id)
+    const status = (msg, isError = false) => { $('status').textContent = msg; $('status').className = isError ? 'error' : '' }
+    const authorizationId = new URLSearchParams(location.search).get('authorization_id')
+
+    async function showConsent() {
+      if (!authorizationId) return status('Missing authorization_id. Start the connection from Claude or Gemini.', true)
+      const { data, error } = await supabase.auth.oauth.getAuthorizationDetails(authorizationId)
+      if (error) return status(error.message, true)
+      // Already approved earlier: Auth hands back the redirect straight away.
+      if (data.redirect_url && !data.authorization_id) return location.assign(data.redirect_url)
+      $('client').textContent = data.client?.name ?? 'An app'
+      $('scope').textContent = data.scope ? `Requested scopes: ${data.scope}` : ''
+      $('login').hidden = true
+      $('consent').hidden = false
+      status('')
+    }
+
+    async function decide(approve) {
+      const fn = approve ? supabase.auth.oauth.approveAuthorization : supabase.auth.oauth.denyAuthorization
+      const { data, error } = await fn.call(supabase.auth.oauth, authorizationId)
+      if (error) return status(error.message, true)
+      location.assign(data.redirect_url)
+    }
+
+    $('login').addEventListener('submit', async (e) => {
+      e.preventDefault()
+      status('Signing in…')
+      const { error } = await supabase.auth.signInWithPassword({ email: $('email').value, password: $('password').value })
+      if (error) return status(error.message, true)
+      await showConsent()
+    })
+    $('approve').addEventListener('click', () => decide(true))
+    $('deny').addEventListener('click', () => decide(false))
+
+    const { data: { user } } = await supabase.auth.getUser()
+    if (user) await showConsent()
+    else { $('login').hidden = false; status('') }
+  </script>
+</body>
+</html>

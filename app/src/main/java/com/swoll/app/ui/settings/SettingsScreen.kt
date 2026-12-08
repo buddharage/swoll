@@ -179,6 +179,7 @@ fun CreditsScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
             authors.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
         }
         SectionCard("Charts") { Text("Vico by Patryk Goworowski and Patrick Michalik, Apache 2.0.") }
+        SectionCard("App icon") { Text("Flexed biceps from Noto Emoji by Google (github.com/googlefonts/noto-emoji), Apache 2.0.") }
         OutlinedButton(onClick = onBack) { Text("Back") }
     }
 }

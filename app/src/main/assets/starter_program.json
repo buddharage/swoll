@@ -1,0 +1,41 @@
+{
+  "name": "Beginner Full Body (3 days)",
+  "description": "Three alternating full-body days built on machines and dumbbells. Train on non-consecutive days and add weight with double progression.",
+  "weeks": 8,
+  "days": [
+    {
+      "name": "Day A",
+      "focus": "Squat, horizontal push, vertical pull",
+      "slots": [
+        {"exerciseId": "goblet_squat", "sets": 3, "repLow": 8, "repHigh": 12},
+        {"exerciseId": "dumbbell_bench_press", "sets": 3, "repLow": 8, "repHigh": 12},
+        {"exerciseId": "lat_pulldown", "sets": 3, "repLow": 8, "repHigh": 12},
+        {"exerciseId": "dumbbell_romanian_deadlift", "sets": 3, "repLow": 8, "repHigh": 12},
+        {"exerciseId": "plank", "sets": 2, "repLow": 20, "repHigh": 45}
+      ]
+    },
+    {
+      "name": "Day B",
+      "focus": "Leg press, vertical push, horizontal pull",
+      "slots": [
+        {"exerciseId": "leg_press", "sets": 3, "repLow": 10, "repHigh": 15},
+        {"exerciseId": "dumbbell_shoulder_press", "sets": 3, "repLow": 8, "repHigh": 12},
+        {"exerciseId": "seated_cable_row", "sets": 3, "repLow": 8, "repHigh": 12},
+        {"exerciseId": "dumbbell_reverse_lunge", "sets": 2, "repLow": 8, "repHigh": 12},
+        {"exerciseId": "dead_bug", "sets": 2, "repLow": 8, "repHigh": 12}
+      ]
+    },
+    {
+      "name": "Day C",
+      "focus": "Single-leg, machine press, row, carry",
+      "slots": [
+        {"exerciseId": "dumbbell_split_squat", "sets": 3, "repLow": 8, "repHigh": 12},
+        {"exerciseId": "machine_chest_press", "sets": 3, "repLow": 8, "repHigh": 12},
+        {"exerciseId": "one_arm_dumbbell_row", "sets": 3, "repLow": 8, "repHigh": 12},
+        {"exerciseId": "back_extension", "sets": 2, "repLow": 10, "repHigh": 15},
+        {"exerciseId": "face_pull", "sets": 2, "repLow": 12, "repHigh": 20},
+        {"exerciseId": "farmers_walk", "sets": 2, "repLow": 20, "repHigh": 40}
+      ]
+    }
+  ]
+}

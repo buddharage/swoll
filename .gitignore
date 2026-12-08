@@ -1,0 +1,15 @@
+.gradle/
+build/
+local.properties
+keystore.properties
+*.jks
+*.keystore
+.idea/
+*.iml
+.kotlin/
+captures/
+.DS_Store
+supabase/.temp/
+supabase/.branches/
+package-lock.json
+__pycache__/

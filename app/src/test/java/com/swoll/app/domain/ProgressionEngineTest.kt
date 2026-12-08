@@ -1,0 +1,47 @@
+package com.swoll.app.domain
+
+import com.swoll.app.TestData
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ProgressionEngineTest {
+    private val db = TestData.exercise("dumbbell_bench_press")
+
+    @Test fun raisesWeightWhenAllSetsHitTopOfRange() {
+        val w = unitToKg(25.0, Units.LB)
+        val last = (0 until 3).map { TestData.set(db.id, w, 12, it) }
+        val rec = ProgressionEngine.recommend(db, 8, 12, 3, last, Units.LB)
+        assertTrue(rec.increased)
+        assertEquals(30.0, kgToUnit(rec.weightKg, Units.LB), 0.01)
+        assertEquals(8, rec.targetReps)
+    }
+
+    @Test fun holdsWeightWhenAnySetShort() {
+        val w = unitToKg(25.0, Units.LB)
+        val last = listOf(TestData.set(db.id, w, 12, 0), TestData.set(db.id, w, 12, 1), TestData.set(db.id, w, 10, 2))
+        val rec = ProgressionEngine.recommend(db, 8, 12, 3, last, Units.LB)
+        assertFalse(rec.increased)
+        assertEquals(w, rec.weightKg, 1e-9)
+        assertEquals(11, rec.targetReps)
+    }
+
+    @Test fun ignoresWarmupSets() {
+        val w = unitToKg(25.0, Units.LB)
+        val last = listOf(TestData.set(db.id, 5.0, 5, 0, warmup = true)) + (1..3).map { TestData.set(db.id, w, 12, it) }
+        assertTrue(ProgressionEngine.recommend(db, 8, 12, 3, last, Units.LB).increased)
+    }
+
+    @Test fun firstTimeUsesRoundedStartWeight() {
+        val rec = ProgressionEngine.recommend(db, 8, 12, 3, emptyList(), Units.LB)
+        assertEquals(15.0, kgToUnit(rec.weightKg, Units.LB), 0.01)
+    }
+
+    @Test fun bodyweightNeverAddsLoad() {
+        val pu = TestData.exercise("push_up")
+        val rec = ProgressionEngine.recommend(pu, 5, 15, 3, (0 until 3).map { TestData.set(pu.id, 0.0, 15, it) }, Units.KG)
+        assertFalse(rec.increased)
+        assertEquals(0.0, rec.weightKg, 0.0)
+    }
+}

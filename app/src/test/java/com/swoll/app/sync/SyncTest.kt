@@ -18,6 +18,8 @@ import kotlinx.serialization.json.long
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import org.junit.Test
 
 /** In-memory SyncDao covering the tables these tests use; others stay empty. */
@@ -130,6 +132,21 @@ class SyncRepositoryTest {
         assertEquals("Thai", (remote.tables.getValue("swoll_user_profile").getValue("profile")["name"] as JsonPrimitive).content)
         assertEquals(listOf("mine"), dao.activePrograms().map { it.id })
         assertEquals("false", (remote.tables.getValue("swoll_programs").getValue("starter")["is_active"] as JsonPrimitive).content)
+    }
+
+    @Test fun savedWarmupRoundTripsAsSnakeCaseColumns() = runTest {
+        val drills = listOf(com.swoll.app.domain.WarmupDrill("Rowing", 300, "Easy pace."))
+        val dao = MemoryDao().apply { profile["profile"] = UserProfileEntity(gymWarmup = drills, updatedAt = 100) }
+        val remote = MemoryRemote()
+        SyncRepository(dao, remote).sync(0, 0)
+        val row = remote.tables.getValue("swoll_user_profile").getValue("profile")
+        assertEquals("Rowing", (row.getValue("gym_warmup").jsonArray[0].jsonObject["name"] as JsonPrimitive).content)
+        assertEquals(kotlinx.serialization.json.JsonNull, row["home_warmup"])
+
+        val fresh = MemoryDao().apply { profile["profile"] = UserProfileEntity(updatedAt = 0) }
+        SyncRepository(fresh, remote).sync(0, 0)
+        assertEquals(drills, fresh.profile.getValue("profile").gymWarmup)
+        assertEquals(null, fresh.profile.getValue("profile").homeWarmup)
     }
 
     private suspend fun remoteEdit(remote: MemoryRemote, id: String, reps: Int, stamp: Long) {

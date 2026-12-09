@@ -58,9 +58,14 @@ class CoachTools(private val a: AppActions) : ToolRegistry {
     private val patterns = MovementPattern.entries.map { it.name }
     private val equipment = Equipment.entries.map { it.name }
     private val screens = listOf("today", "workout", "progress", "settings")
+    private val drill = Schema.obj(mapOf(
+        "name" to Schema.str("Drill name, e.g. 'Easy cycling'."),
+        "seconds" to Schema.int("10 to 600."),
+        "cue" to Schema.str("One short cue."),
+    ), listOf("name", "seconds", "cue"))
 
     val all: List<CoachTool> = listOf(
-        CoachTool("get_profile", "Read the user's profile: goals, schedule, injuries, units, body weight and the equipment available at each location. Call this before giving personalised advice if you haven't this conversation.",
+        CoachTool("get_profile", "Read the user's profile: goals, schedule, injuries, units, body weight, the equipment available at each location and each location's warm-up. Call this before giving personalised advice if you haven't this conversation.",
             Schema.obj(emptyMap())) { a.profile() },
         CoachTool("get_today_plan", "Read the next program day as it would run at a location, after automatic equipment substitutions and progression. Call when the user asks what's on today or before starting a workout.",
             Schema.obj(mapOf(
@@ -103,7 +108,7 @@ class CoachTools(private val a: AppActions) : ToolRegistry {
             a.alternatives(it.req("session_exercise_id"), it.bool("joint_friendly_only") ?: false, it.equipment("unavailable_equipment") ?: emptySet())
         },
 
-        CoachTool("save_profile", "Update the user's profile and equipment. During onboarding call it once you know their goals, schedule and equipment, with mark_onboarded true. Only include fields you're changing.",
+        CoachTool("save_profile", "Update the user's profile, equipment and per-location warm-ups. During onboarding call it once you know their goals, schedule and equipment, with mark_onboarded true. Only include fields you're changing.",
             Schema.obj(mapOf(
                 "name" to Schema.str("First name."),
                 "goals" to Schema.str("Goals in the user's words."),
@@ -120,7 +125,9 @@ class CoachTools(private val a: AppActions) : ToolRegistry {
                 "mark_onboarded" to Schema.bool("True once onboarding is complete."),
                 "experience" to Schema.str("Training experience in the user's words, e.g. 'Complete beginner' or 'lifted in college'."),
                 "current_location" to Schema.enumOf("Where they usually train now.", listOf("GYM", "HOME")),
-                "clear" to Schema.arr("Fields to erase when the user asks to remove them.", Schema.enumOf("Field", listOf("birth_date", "sex", "height", "body_weight"))),
+                "gym_warmup" to Schema.arr("Full warm-up shown before every gym workout, replacing the current one (see get_profile warmups).", drill),
+                "home_warmup" to Schema.arr("Full warm-up shown before every home or bodyweight workout, replacing the current one.", drill),
+                "clear" to Schema.arr("Fields to erase when the user asks to remove them; gym_warmup or home_warmup restores the built-in warm-up.", Schema.enumOf("Field", listOf("birth_date", "sex", "height", "body_weight", "gym_warmup", "home_warmup"))),
             ))) {
             a.saveProfile(ProfileUpdate(
                 name = it.str("name"), goals = it.str("goals"), daysPerWeek = it.int("days_per_week"),
@@ -131,6 +138,7 @@ class CoachTools(private val a: AppActions) : ToolRegistry {
                 homeEquipment = it.equipment("home_equipment"),
                 gymEquipment = it.equipment("gym_equipment"), markOnboarded = it.bool("mark_onboarded"),
                 experience = it.str("experience"), currentLocation = it.loc("current_location"),
+                gymWarmup = it.drills("gym_warmup"), homeWarmup = it.drills("home_warmup"),
                 clear = (it["clear"] as? JsonArray)?.map { c -> c.jsonPrimitive.content }?.toSet(),
             ))
         },
@@ -319,6 +327,10 @@ private fun JsonObject.int(k: String): Int? = (this[k] as? JsonPrimitive)?.intOr
 private fun JsonObject.num(k: String): Double? = (this[k] as? JsonPrimitive)?.doubleOrNull
 private fun JsonObject.bool(k: String): Boolean? = (this[k] as? JsonPrimitive)?.booleanOrNull
 private fun JsonObject.loc(k: String): Location? = str(k)?.let(Location::valueOf)
+private fun JsonObject.drills(k: String): List<com.swoll.app.domain.WarmupDrill>? = (this[k] as? JsonArray)?.map { d ->
+    val o = d.jsonObject
+    com.swoll.app.domain.WarmupDrill(o.req("name"), requireNotNull(o.int("seconds")) { "seconds is required" }, o.str("cue") ?: "")
+}
 private fun JsonObject.equipment(k: String): Set<Equipment>? =
     (this[k] as? JsonArray)?.map { Equipment.valueOf(it.jsonPrimitive.content) }?.toSet()
 

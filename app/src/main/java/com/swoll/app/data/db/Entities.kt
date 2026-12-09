@@ -72,6 +72,9 @@ data class UserProfileEntity(
     val sex: com.swoll.app.domain.Sex? = null,
     val heightCm: Double? = null,
     val onboarded: Boolean = false,
+    /** Saved by Coach or the MCP server; null uses the built-in routine for that location. */
+    val gymWarmup: List<com.swoll.app.domain.WarmupDrill>? = null,
+    val homeWarmup: List<com.swoll.app.domain.WarmupDrill>? = null,
     val updatedAt: Long = System.currentTimeMillis(),
     val deletedAt: Long? = null,
 ) {

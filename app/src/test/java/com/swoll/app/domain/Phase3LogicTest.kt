@@ -105,12 +105,31 @@ class VolumeAnalyzerTest {
     }
 }
 
-class WarmupRoutineBuilderTest {
-    @Test fun matchesDayPatternsAndFitsFiveMinutes() {
-        val drills = WarmupRoutineBuilder.build(listOf(MovementPattern.SQUAT, MovementPattern.HORIZONTAL_PUSH, MovementPattern.VERTICAL_PULL))
+class WarmupRoutinesTest {
+    @Test fun gymIsFiveMinutesOfCycling() {
+        val drills = WarmupRoutines.forLocation(Location.GYM, null, null)
         assertEquals(300, drills.sumOf { it.seconds })
-        assertTrue(drills.any { it.name.contains("squat", ignoreCase = true) })
-        assertTrue(drills.any { it.name.contains("Lat stretch") })
+        assertTrue(drills.all { it.name.contains("cycling", ignoreCase = true) })
+    }
+
+    @Test fun homeAndBodyweightShareTheNoEquipmentRoutine() {
+        assertEquals(300, WarmupRoutines.HOME.sumOf { it.seconds })
+        assertEquals(WarmupRoutines.HOME, WarmupRoutines.forLocation(Location.HOME, null, null))
+        assertEquals(WarmupRoutines.HOME, WarmupRoutines.forLocation(Location.BODYWEIGHT, null, null))
+    }
+
+    @Test fun savedWarmupWinsForItsLocationOnly() {
+        val rower = listOf(WarmupDrill("Rowing", 300, "Easy pace."))
+        assertEquals(rower, WarmupRoutines.forLocation(Location.GYM, rower, null))
+        assertEquals(WarmupRoutines.HOME, WarmupRoutines.forLocation(Location.HOME, rower, null))
+    }
+
+    @Test fun builtInsPassValidationAndBadDrillsDont() {
+        WarmupRoutines.validate(WarmupRoutines.GYM)
+        WarmupRoutines.validate(WarmupRoutines.HOME)
+        assertFalse(runCatching { WarmupRoutines.validate(emptyList()) }.isSuccess)
+        assertFalse(runCatching { WarmupRoutines.validate(listOf(WarmupDrill("Bike", 5, ""))) }.isSuccess)
+        assertFalse(runCatching { WarmupRoutines.validate(listOf(WarmupDrill(" ", 120, ""))) }.isSuccess)
     }
 }
 

@@ -32,7 +32,7 @@ Before each workout there's a quick check-in: how's your energy, how sore are yo
 
 ### Coached workouts
 
-Each workout starts with a five-minute warm-up matched to the day's movements. Every exercise card has:
+Each workout starts with a five-minute warm-up: easy cycling at the gym, or a no-equipment routine at home and on the road. Ask Coach to change either one and it's saved for next time. Every exercise card has:
 
 - photos, plus a video for exercises that have one
 - form cues for setup, execution and breathing, and two common beginner mistakes

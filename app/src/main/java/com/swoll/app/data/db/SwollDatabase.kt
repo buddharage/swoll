@@ -26,10 +26,10 @@ import kotlinx.coroutines.flow.map
         DailyRecoveryEntity::class,
         ChatMessageEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = true,
     // Additive changes only; each new version needs its schema JSON in app/schemas and an entry here.
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)],
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4)],
 )
 @TypeConverters(Converters::class)
 abstract class SwollDatabase : RoomDatabase() {

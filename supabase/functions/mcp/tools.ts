@@ -17,6 +17,27 @@ const ACTIVITIES = Object.keys(ACTIVITY_LABELS) as [keyof typeof ACTIVITY_LABELS
 if (ACTIVITIES.some((a) => !(a in ACTIVITY_MET))) throw new Error('Every activity needs a MET value')
 // Matches EquipmentDefaults in the app: a location with no saved row uses these.
 const DEFAULT_EQUIPMENT: Record<string, readonly string[]> = { GYM: EQUIPMENT, HOME: ['DUMBBELL', 'BENCH', 'PULL_UP_BAR', 'RESISTANCE_BAND', 'MAT'], BODYWEIGHT: [] }
+// Mirrors WarmupRoutines in the app; shown when the profile has no saved warm-up for a location.
+const DEFAULT_WARMUP: Record<'GYM' | 'HOME', { name: string; seconds: number; cue: string }[]> = {
+  GYM: [
+    { name: 'Easy cycling', seconds: 120, cue: 'Stationary bike, light resistance. Easy enough to chat.' },
+    { name: 'Steady cycling', seconds: 120, cue: 'Add a little resistance. Breathing harder, still in control.' },
+    { name: 'Cycling pick-ups', seconds: 60, cue: 'Alternate 15 seconds a bit faster with 15 seconds easy.' },
+  ],
+  HOME: [
+    { name: 'Marching or easy jumping jacks', seconds: 60, cue: 'Get your heart rate up gently; swing your arms.' },
+    { name: 'Arm circles', seconds: 30, cue: 'Small to big circles, both directions.' },
+    { name: 'Bodyweight squats', seconds: 45, cue: 'Slow and deep, heels down, chest up.' },
+    { name: 'Hip hinges', seconds: 45, cue: 'Hands on hips, push hips back with soft knees, stand tall.' },
+    { name: 'Reverse lunges', seconds: 45, cue: 'Alternate legs, step back softly.' },
+    { name: 'Inchworms', seconds: 45, cue: 'Walk your hands out to a push-up position and back; bend your knees as much as you need.' },
+    { name: 'Glute bridges', seconds: 30, cue: 'Squeeze at the top for a second each rep.' },
+  ],
+}
+// Same limits as WarmupRoutines.validate in the app.
+const warmupSchema = z.array(z.object({
+  name: z.string().min(1).max(80), seconds: z.number().int().min(10).max(600), cue: z.string().max(200),
+})).min(1).max(12)
 const SYNC_NOTE = 'It reaches the phone on the next sync.'
 const LIVE_NOTE = 'The phone shows it within about 15 seconds while the app is open.'
 const PATTERNS = ['HORIZONTAL_PUSH', 'VERTICAL_PUSH', 'HORIZONTAL_PULL', 'VERTICAL_PULL', 'SQUAT', 'HINGE', 'SINGLE_LEG', 'CORE', 'CARRY', 'ISOLATION'] as const
@@ -157,7 +178,7 @@ function mondayMillis(now = new Date()) {
 
 export function registerTools(server: McpServer, db: Db) {
   server.registerTool('get_profile', {
-    description: "Read the user's Swoll profile: goals, schedule, injuries, units, equipment per location, and a client block with age, sex, body weight and height that every program or workout change must fit.",
+    description: "Read the user's Swoll profile: goals, schedule, injuries, units, equipment and warm-up per location, and a client block with age, sex, body weight and height that every program or workout change must fit.",
     inputSchema: z.object({}), annotations: { readOnlyHint: true },
   }, async () => {
     const [{ data: p, error }, { data: eq }] = await Promise.all([
@@ -172,6 +193,11 @@ export function registerTools(server: McpServer, db: Db) {
       injuries: p.injuries, units: p.units.toLowerCase(), current_location: p.current_location,
       birth_date: p.birth_date, client: (await client(db)).block,
       equipment: Object.fromEntries(LOCATIONS.map((l) => [l, saved.get(l) ?? DEFAULT_EQUIPMENT[l]])),
+      // Home's warm-up also runs before bodyweight workouts.
+      warmups: {
+        GYM: { source: p.gym_warmup ? 'saved' : 'built-in', drills: p.gym_warmup ?? DEFAULT_WARMUP.GYM },
+        HOME: { source: p.home_warmup ? 'saved' : 'built-in', drills: p.home_warmup ?? DEFAULT_WARMUP.HOME },
+      },
     })
   })
 
@@ -468,7 +494,7 @@ export function registerTools(server: McpServer, db: Db) {
   })
 
   server.registerTool('update_profile', {
-    description: "Update the user's profile and equipment. Only include fields that change. Heights and weights are in the user's units (inches or cm, lb or kg) unless units changes in the same call.",
+    description: "Update the user's profile, equipment and per-location warm-ups. Only include fields that change. Heights and weights are in the user's units (inches or cm, lb or kg) unless units changes in the same call.",
     inputSchema: z.object({
       name: z.string().optional(), goals: z.string().optional(), experience: z.string().optional(),
       days_per_week: z.number().int().min(1).max(7).optional(), session_minutes: z.number().int().min(10).max(180).optional(),
@@ -480,7 +506,9 @@ export function registerTools(server: McpServer, db: Db) {
       height: z.number().positive().describe('Inches if the units are lb, centimetres if kg').optional(),
       home_equipment: z.array(z.enum(EQUIPMENT)).describe('Full list at home').optional(),
       gym_equipment: z.array(z.enum(EQUIPMENT)).describe('Full list at the gym').optional(),
-      clear: z.array(z.enum(['birth_date', 'sex', 'height', 'body_weight'])).describe('Fields to erase').optional(),
+      gym_warmup: warmupSchema.describe('Full warm-up shown before every gym workout, replacing the current one').optional(),
+      home_warmup: warmupSchema.describe('Full warm-up shown before every home or bodyweight workout, replacing the current one').optional(),
+      clear: z.array(z.enum(['birth_date', 'sex', 'height', 'body_weight', 'gym_warmup', 'home_warmup'])).describe('Fields to erase; gym_warmup or home_warmup restores the built-in warm-up').optional(),
     }),
   }, async (p) => {
     const u = p.units ? p.units.toUpperCase() : await units(db)
@@ -489,6 +517,13 @@ export function registerTools(server: McpServer, db: Db) {
     const patch: Record<string, unknown> = { updated_at: now }
     for (const k of ['name', 'goals', 'experience', 'days_per_week', 'session_minutes', 'injuries', 'current_location', 'sex'] as const) if (p[k] !== undefined) patch[k] = p[k]
     if (p.units !== undefined) patch.units = u
+    for (const k of ['gym_warmup', 'home_warmup'] as const) {
+      const d = p[k]
+      if (d === undefined) continue
+      const total = d.reduce((a, x) => a + x.seconds, 0)
+      if (total < 60 || total > 1200) throw new Error(`${k} should total 1 to 20 minutes`)
+      patch[k] = d
+    }
     if (p.body_weight !== undefined) {
       if (!(lb ? p.body_weight >= 50 && p.body_weight <= 700 : p.body_weight >= 20 && p.body_weight <= 320)) throw new Error(`body_weight looks out of range for ${u.toLowerCase()}`)
       patch.body_weight_kg = toKg(p.body_weight, u)
@@ -509,6 +544,8 @@ export function registerTools(server: McpServer, db: Db) {
       if (f === 'sex') patch.sex = null
       if (f === 'height') patch.height_cm = null
       if (f === 'body_weight') patch.body_weight_kg = null
+      if (f === 'gym_warmup') patch.gym_warmup = null
+      if (f === 'home_warmup') patch.home_warmup = null
     }
     await updated(db.from('swoll_user_profile').update(patch).eq('id', 'profile').select('id'), 'profile yet. Sync from the Swoll app first')
     for (const [loc, list] of [['HOME', p.home_equipment], ['GYM', p.gym_equipment]] as const) {

@@ -158,12 +158,13 @@ fun WorkoutScreen(onFinished: () -> Unit, onExit: () -> Unit, onOpenCoach: () ->
             if (!session.session.warmupDone) item {
                 val custom by vm.customWarmup.collectAsStateWithLifecycle()
                 val health by vm.healthNotes.collectAsStateWithLifecycle()
-            SectionCard("5-minute warm-up") {
+                val drills by vm.warmupDrills.collectAsStateWithLifecycle()
+            SectionCard(if (drills.isEmpty()) "Warm-up" else "${(drills.sumOf { it.seconds } + 30) / 60}-minute warm-up") {
                 com.swoll.app.domain.StartingLoad.cautions(health).forEach { Text(it, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium) }
                     if (custom != null) {
                         Text(custom!!)
                     } else {
-                        vm.warmupDrills(session).forEach { d ->
+                        drills.forEach { d ->
                             Text("${d.name} (${d.seconds}s)", fontWeight = FontWeight.Medium)
                             Text(d.cue, style = MaterialTheme.typography.bodySmall)
                         }

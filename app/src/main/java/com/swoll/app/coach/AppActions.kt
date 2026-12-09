@@ -11,6 +11,7 @@ import com.swoll.app.domain.MovementPattern
 import com.swoll.app.domain.ProgramSource
 import com.swoll.app.domain.Units
 import com.swoll.app.domain.VolumeAnalyzer
+import com.swoll.app.domain.WarmupRoutines
 import com.swoll.app.domain.kgToUnit
 import com.swoll.app.domain.unitToKg
 import com.swoll.app.timer.RestTimer
@@ -57,6 +58,18 @@ class AppActions(private val c: AppContainer) {
             put("equipment", buildJsonObject {
                 Location.entries.forEach { loc ->
                     putJsonArray(loc.name) { c.profile.equipment(loc).forEach { add(it.name) } }
+                }
+            })
+            put("warmups", buildJsonObject {
+                listOf(Location.GYM to p.gymWarmup, Location.HOME to p.homeWarmup).forEach { (loc, saved) ->
+                    put(loc.name, buildJsonObject {
+                        put("source", if (saved != null) "saved" else "built-in")
+                        putJsonArray("drills") {
+                            WarmupRoutines.forLocation(loc, p.gymWarmup, p.homeWarmup).forEach { d ->
+                                add(buildJsonObject { put("name", d.name); put("seconds", d.seconds); put("cue", d.cue) })
+                            }
+                        }
+                    })
                 }
             })
         }
@@ -254,8 +267,10 @@ class AppActions(private val c: AppContainer) {
         args.height?.let { require(if (lb) it in 36.0..96.0 else it in 90.0..245.0) { if (lb) "height is in inches (36 to 96), e.g. 70 for 5'10\"" else "height is in cm (90 to 245)" } }
         args.bodyWeight?.let { require(if (lb) it in 50.0..700.0 else it in 20.0..320.0) { "body_weight looks out of range for ${if (lb) "lb" else "kg"}" } }
         val clear = args.clear.orEmpty()
-        val unknown = clear - setOf("birth_date", "sex", "height", "body_weight")
-        require(unknown.isEmpty()) { "clear accepts birth_date, sex, height and body_weight, not ${unknown.joinToString()}" }
+        val unknown = clear - setOf("birth_date", "sex", "height", "body_weight", "gym_warmup", "home_warmup")
+        require(unknown.isEmpty()) { "clear accepts birth_date, sex, height, body_weight, gym_warmup and home_warmup, not ${unknown.joinToString()}" }
+        args.gymWarmup?.let(WarmupRoutines::validate)
+        args.homeWarmup?.let(WarmupRoutines::validate)
         require(args.currentLocation != Location.BODYWEIGHT) { "current_location is GYM or HOME; start_workout with BODYWEIGHT for a one-off" }
         val p = c.profile.update { p ->
             p.copy(
@@ -270,6 +285,8 @@ class AppActions(private val c: AppContainer) {
                 sex = if ("sex" in clear) null else args.sex ?: p.sex,
                 heightCm = if ("height" in clear) null else args.height?.let { if ((args.units ?: p.units) == Units.LB) it * 2.54 else it } ?: p.heightCm,
                 onboarded = args.markOnboarded ?: p.onboarded,
+                gymWarmup = if ("gym_warmup" in clear) null else args.gymWarmup ?: p.gymWarmup,
+                homeWarmup = if ("home_warmup" in clear) null else args.homeWarmup ?: p.homeWarmup,
             )
         }
         args.homeEquipment?.let { c.profile.setEquipment(Location.HOME, it) }
@@ -575,7 +592,9 @@ data class ProfileUpdate(
     val markOnboarded: Boolean? = null,
     val experience: String? = null,
     val currentLocation: Location? = null,
-    /** Field names to erase: birth_date, sex, height, body_weight. */
+    val gymWarmup: List<com.swoll.app.domain.WarmupDrill>? = null,
+    val homeWarmup: List<com.swoll.app.domain.WarmupDrill>? = null,
+    /** Field names to erase: birth_date, sex, height, body_weight, gym_warmup, home_warmup. */
     val clear: Set<String>? = null,
 )
 

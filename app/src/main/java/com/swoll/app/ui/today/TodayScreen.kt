@@ -170,13 +170,6 @@ fun TodayScreen(onOpenWorkout: () -> Unit, onOpenOnboarding: () -> Unit, modifie
                 }
             }
         }
-        if (!s.onboarded) item {
-            SectionCard("Meet your coach") {
-                Text("Chat with Coach to set your goals, schedule, equipment and any injuries. Until then you're on a beginner full-body plan.")
-                Button(onClick = onOpenOnboarding) { Text("Start onboarding chat") }
-            }
-        }
-        item { RecoveryCard(s, onConnect = { permissions.launch(s.requestPermissions) }) }
         s.error?.let { item { Text(it, color = MaterialTheme.colorScheme.error) } }
         if (s.days.size > 1 && !s.workoutInProgress) item {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -211,14 +204,25 @@ fun TodayScreen(onOpenWorkout: () -> Unit, onOpenOnboarding: () -> Unit, modifie
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+        }
+        // Below the workout card, so Start workout is on screen at launch.
+        if (!s.onboarded) item {
+            SectionCard("Meet your coach") {
+                Text("Chat with Coach to set your goals, schedule, equipment and any injuries. Until then you're on a beginner full-body plan.")
+                Button(onClick = onOpenOnboarding) { Text("Start onboarding chat") }
+            }
+        }
+        item { RecoveryCard(s, onConnect = { permissions.launch(s.requestPermissions) }) }
+        s.plan?.let { plan ->
             items(plan.items, key = { it.slot?.id ?: it.exercise.id }) { item ->
                 AccentCard(patternColor(item.exercise.pattern), Modifier.animateItem()) {
                     Text(item.exercise.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     val target = if (Loading.isLoaded(item.exercise.loadType) && item.recommendation.weightKg > 0) {
                         "  @ ${Loading.display(item.recommendation.weightKg, s.units)}"
                     } else ""
-                    val reps = item.recommendation.setReps.takeIf { it.isNotEmpty() }?.let { r -> if (r.distinct().size == 1) "${r.first()} reps" else "${r.joinToString(", ")} reps" }
-                        ?: "${item.repLow}-${item.repHigh}"
+                    val unit = if (item.exercise.loadType == com.swoll.app.domain.LoadType.TIMED) "s" else " reps"
+                    val reps = item.recommendation.setReps.takeIf { it.isNotEmpty() }?.let { r -> if (r.distinct().size == 1) "${r.first()}$unit" else "${r.joinToString(", ")}$unit" }
+                        ?: "${item.repLow}-${item.repHigh}$unit"
                     Text("${item.sets} sets × $reps$target", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (item.recommendation.deload) Text(item.recommendation.reason, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.tertiary)
                     if (item.substituted) Text("Swapped from ${item.original.name}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)

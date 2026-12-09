@@ -251,7 +251,16 @@ fun ProgressScreen(onOpenWorkout: (String) -> Unit, modifier: Modifier = Modifie
             if (s.workoutsLast8Weeks.any { it > 0 }) {
                 Text("Workouts per week, last 8 weeks", style = MaterialTheme.typography.labelMedium)
                 CartesianChartHost(
-                    rememberCartesianChart(rememberColumnCartesianLayer(), startAxis = VerticalAxis.rememberStart(), bottomAxis = HorizontalAxis.rememberBottom()),
+                    // Column i is the week starting (7 - i) Mondays ago; workouts are whole numbers.
+                    rememberCartesianChart(
+                        rememberColumnCartesianLayer(),
+                        startAxis = VerticalAxis.rememberStart(itemPlacer = remember { VerticalAxis.ItemPlacer.step({ 1.0 }) }),
+                        bottomAxis = HorizontalAxis.rememberBottom(valueFormatter = remember {
+                            val fmt = java.time.format.DateTimeFormatter.ofPattern("d MMM")
+                            val monday = LocalDate.now().with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY))
+                            CartesianValueFormatter { _, x, _ -> monday.minusWeeks(7 - x.toLong()).format(fmt) }
+                        }),
+                    ),
                     vm.workoutsChart, Modifier.height(160.dp),
                 )
             }
@@ -411,7 +420,7 @@ private fun WorkoutRow(item: WorkoutListItem, units: Units, onOpen: () -> Unit, 
             val kcal = item.session.totalKcal?.let { " · ~${it.toInt()} kcal" } ?: ""
             Text(
                 if (item.session.activity != null) "${dateOf(item.session.startedAt)} · Class · $minutes min$kcal"
-                else "${dateOf(item.session.startedAt)} · ${item.session.location.label} · ${item.workingSets} sets · ${Loading.display(item.volumeKg, units)}$kcal",
+                else "${dateOf(item.session.startedAt)} · ${item.session.location.label} · ${item.workingSets} set${if (item.workingSets == 1) "" else "s"} · ${Loading.display(item.volumeKg, units)}$kcal",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }

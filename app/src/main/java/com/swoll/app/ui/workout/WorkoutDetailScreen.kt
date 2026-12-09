@@ -135,7 +135,7 @@ fun WorkoutDetailScreen(sessionId: String?, onDone: () -> Unit, modifier: Modifi
                 if (sum.prs.isEmpty()) Text("No new PRs this time. Consistency is what builds them.")
                 sum.prs.forEach { pr ->
                     val what = when (pr.kind) {
-                        PersonalRecord.Kind.WEIGHT -> "heaviest: ${Loading.display(pr.weightKg, units)} x ${pr.reps}"
+                        PersonalRecord.Kind.WEIGHT -> "heaviest: ${Loading.display(pr.weightKg, units)} × ${pr.reps}"
                         PersonalRecord.Kind.REPS -> "most reps: ${pr.reps}" + if (pr.weightKg > 0) " @ ${Loading.display(pr.weightKg, units)}" else ""
                     }
                     Text("${pr.exerciseName}: $what", fontWeight = FontWeight.Medium)
@@ -167,7 +167,7 @@ private fun SetsCard(detail: SessionDetail, units: Units, vm: WorkoutDetailViewM
             val loaded = Loading.isLoaded(ex.exercise.loadType)
             Text(ex.exercise.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
             ex.sets.forEach { set ->
-                val load = if (loaded && set.weightKg > 0) "${Loading.display(set.weightKg, units)} x ${set.reps}" else "${set.reps}"
+                val load = if (loaded && set.weightKg > 0) "${Loading.display(set.weightKg, units)} × ${set.reps}" else "${set.reps}"
                 Text(
                     (if (set.isWarmup) "Warm-up: " else "Set ${set.setIndex + 1}: ") + load + (set.rpe?.let { "  ·  RPE $it" } ?: ""),
                     modifier = Modifier.fillMaxWidth().clickable { editing = set to ex.exercise.loadType }.padding(vertical = 12.dp),

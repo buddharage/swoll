@@ -159,7 +159,18 @@ fun WorkoutScreen(onFinished: () -> Unit, onExit: () -> Unit, onOpenCoach: () ->
                 val custom by vm.customWarmup.collectAsStateWithLifecycle()
                 val health by vm.healthNotes.collectAsStateWithLifecycle()
                 val drills by vm.warmupDrills.collectAsStateWithLifecycle()
-            SectionCard(if (drills.isEmpty()) "Warm-up" else "${(drills.sumOf { it.seconds } + 30) / 60}-minute warm-up") {
+                // Folds away once a set is logged, so it stops pushing the current exercise off screen.
+                val anySet = session.exercises.any { it.sets.isNotEmpty() }
+                var warmupOpen by remember(anySet) { mutableStateOf(!anySet) }
+                val title = if (drills.isEmpty()) "Warm-up" else "${(drills.sumOf { it.seconds } + 30) / 60}-minute warm-up"
+                if (!warmupOpen) SectionCard {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { warmupOpen = true }) { Text("Show") }
+                        TextButton(onClick = vm::finishWarmup) { Text("Done") }
+                    }
+                } else
+            SectionCard(title) {
                 com.swoll.app.domain.StartingLoad.cautions(health).forEach { Text(it, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium) }
                     if (custom != null) {
                         Text(custom!!)
@@ -440,7 +451,7 @@ private fun Cue(title: String, text: String) {
 }
 
 private fun setText(s: SetLogEntity, units: Units, loaded: Boolean) =
-    if (loaded && s.weightKg > 0) "${Loading.display(s.weightKg, units)} x ${s.reps}" else "${s.reps}"
+    if (loaded && s.weightKg > 0) "${Loading.display(s.weightKg, units)} × ${s.reps}" else "${s.reps}"
 
 @Composable
 private fun SetLogger(e: LiveExercise, units: Units, vm: WorkoutViewModel) {

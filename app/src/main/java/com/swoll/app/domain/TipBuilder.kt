@@ -35,7 +35,8 @@ object TipBuilder {
         }
         val gap = weeklyVolume.firstOrNull { it.muscle in VolumeAnalyzer.KEY_MUSCLES && it.status == MuscleVolume.Status.UNDER }
         if (gap != null) {
-            return "${gap.muscle.label} has only ${"%.0f".format(gap.sets)} sets this week. Your next session covers it; try not to skip it."
+            val sets = "%.0f".format(gap.sets)
+            return "${gap.muscle.label} has only $sets set${if (sets == "1") "" else "s"} this week. Your next session covers it; try not to skip it."
         }
         return "Solid session. Log your sets the same way next time so the app can keep progressing your weights."
     }

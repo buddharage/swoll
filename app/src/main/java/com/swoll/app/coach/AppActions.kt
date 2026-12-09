@@ -3,6 +3,7 @@ package com.swoll.app.coach
 import com.swoll.app.AppContainer
 import com.swoll.app.data.db.ExerciseEntity
 import com.swoll.app.data.db.ProgramSpec
+import com.swoll.app.data.db.SlotSpec
 import com.swoll.app.domain.Equipment
 import com.swoll.app.domain.Loading
 import com.swoll.app.domain.Location
@@ -139,6 +140,12 @@ class AppActions(private val c: AppContainer) {
     suspend fun weeklyVolume(): JsonElement = buildJsonArray {
         VolumeAnalyzer.weekly(c.workouts.weekSets(), c.workouts.library()).forEach {
             add(buildJsonObject { put("muscle", it.muscle.label); put("sets", r1(it.sets)); put("status", it.status.name) })
+        }
+    }
+
+    suspend fun muscleRecovery(): JsonElement = buildJsonArray {
+        c.workouts.muscleRecovery().filter { it.percent < 100 }.forEach {
+            add(buildJsonObject { put("muscle", it.muscle.label); put("recovered_percent", it.percent) })
         }
     }
 
@@ -325,17 +332,29 @@ class AppActions(private val c: AppContainer) {
     suspend fun startWorkout(location: Location?, dayId: String? = null, energy: Int? = null, soreness: Int? = null): JsonElement {
         val loc = location ?: c.profile.get().currentLocation
         val day = checkDay(dayId)
-        require((energy == null) == (soreness == null)) { "Give both energy and soreness, or neither" }
-        require(energy == null || (energy in 1..5 && soreness!! in 1..5)) { "energy and soreness are 1 to 5" }
-        val scale = if (energy == null || soreness == null) com.swoll.app.domain.ReadinessScale.NORMAL else {
-            val b = c.health.baseline()
-            com.swoll.app.domain.ReadinessEngine.assess(c.health.today(), b.restingHr, b.hrv, energy, soreness).scale
-        }
+        val scale = readiness(energy, soreness)
         // A no-equipment workout is a one-off; the saved location stays Gym or Home for the Today screen.
         if (location != null && location != Location.BODYWEIGHT) c.profile.setLocation(location)
         c.workouts.start(loc, scale, energy, soreness, day)
         navigate("workout")
         return liveWorkout()
+    }
+
+    suspend fun startOneOffWorkout(name: String, exercises: List<SlotSpec>, location: Location?, energy: Int?, soreness: Int?): JsonElement {
+        val loc = location ?: c.profile.get().currentLocation
+        val scale = readiness(energy, soreness)
+        if (location != null && location != Location.BODYWEIGHT) c.profile.setLocation(location)
+        c.workouts.startOneOff(name, loc, exercises, scale, energy, soreness)
+        navigate("workout")
+        return liveWorkout()
+    }
+
+    private suspend fun readiness(energy: Int?, soreness: Int?): com.swoll.app.domain.ReadinessScale {
+        require((energy == null) == (soreness == null)) { "Give both energy and soreness, or neither" }
+        require(energy == null || (energy in 1..5 && soreness!! in 1..5)) { "energy and soreness are 1 to 5" }
+        if (energy == null || soreness == null) return com.swoll.app.domain.ReadinessScale.NORMAL
+        val b = c.health.baseline()
+        return com.swoll.app.domain.ReadinessEngine.assess(c.health.today(), b.restingHr, b.hrv, energy, soreness).scale
     }
 
     suspend fun logSet(sessionExerciseId: String, weight: Double, reps: Int, rpe: Int?, warmup: Boolean): JsonElement {

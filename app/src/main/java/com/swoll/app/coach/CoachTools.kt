@@ -77,8 +77,10 @@ class CoachTools(private val a: AppActions) : ToolRegistry {
             Schema.obj(emptyMap())) { a.personalRecords() },
         CoachTool("get_weekly_volume", "Read this week's working sets per muscle with UNDER/OK/OVER flags (target 6 to 20).",
             Schema.obj(emptyMap())) { a.weeklyVolume() },
-        CoachTool("get_recovery", "Read today's sleep, resting heart rate, HRV and steps from Health Connect, with 14-day averages.",
+        CoachTool("get_recovery", "Read today's sleep, resting heart rate, HRV and steps from Health Connect, with 14-day averages. For how recovered each muscle is, use get_muscle_recovery.",
             Schema.obj(emptyMap())) { a.recovery() },
+        CoachTool("get_muscle_recovery", "Read each muscle's estimated recovery (0-100%) from the last 48 hours of lifting; muscles not listed are fully recovered. Call before designing a one-off workout so it favours fresh muscles.",
+            Schema.obj(emptyMap())) { a.muscleRecovery() },
         CoachTool("search_exercises", "Search the exercise library. Only exercise_id values returned here (or by other tools) are valid anywhere else.",
             Schema.obj(mapOf(
                 "query" to Schema.str("Words in the name or a muscle, e.g. 'row' or 'glutes'."),
@@ -184,13 +186,28 @@ class CoachTools(private val a: AppActions) : ToolRegistry {
             Schema.obj(mapOf("slot_id" to Schema.str("From get_program.")), listOf("slot_id"))) { a.removeProgramSlot(it.req("slot_id")) },
         CoachTool("set_location", "Switch where the user is training; the plan re-substitutes exercises for that equipment.",
             Schema.obj(mapOf("location" to Schema.enumOf("Location.", listOf("GYM", "HOME"))), listOf("location")), strict = true) { a.setLocation(it.loc("location")!!) },
-        CoachTool("start_workout", "Start today's workout and open the workout screen. Use location BODYWEIGHT for a one-off no-equipment workout (travel, hotel, park); it's logged like any other. Pass energy and soreness when the user tells you how they feel; low energy or high soreness trims sets or loads, as the Today check-in does.",
+        CoachTool("start_workout", "Start today's workout and open the workout screen. Use location BODYWEIGHT for a one-off no-equipment workout (travel, hotel, park); it's logged like any other. For a workout that isn't one of the program's days, use start_one_off_workout. Pass energy and soreness when the user tells you how they feel; low energy or high soreness trims sets or loads, as the Today check-in does.",
             Schema.obj(mapOf(
                 "location" to Schema.enumOf("Location; omit for the current one.", locations),
                 "day_id" to Schema.str("A program day from get_program; omit for the next day in rotation."),
                 "energy" to Schema.int("1 drained to 5 great."),
                 "soreness" to Schema.int("1 none to 5 very sore."),
             )), strict = true) { a.startWorkout(it.loc("location"), it.str("day_id"), it.int("energy"), it.int("soreness")) },
+        CoachTool("start_one_off_workout", "Start a workout that isn't one of the program's days: an extra session this week, an arms day, a quick conditioning circuit. The program doesn't change and its rotation doesn't move; weights come from each lift's history like any workout. Every exercise_id must come from search_exercises. Pick exercises that fit the user's profile, favouring muscles get_muscle_recovery shows as recovered.",
+            Schema.obj(mapOf(
+                "name" to Schema.str("Workout name, e.g. 'Extra: Arms'."),
+                "exercises" to Schema.arr("Exercises in order.", Schema.obj(mapOf(
+                    "exercise_id" to Schema.str("Library id."),
+                    "sets" to Schema.int("Working sets, 1 to 10."),
+                    "rep_low" to Schema.int("Bottom of the rep range (seconds for holds and carries)."),
+                    "rep_high" to Schema.int("Top of the rep range."),
+                ), listOf("exercise_id", "sets", "rep_low", "rep_high"))),
+                "location" to Schema.enumOf("Location; omit for the current one.", locations),
+                "energy" to Schema.int("1 drained to 5 great."),
+                "soreness" to Schema.int("1 none to 5 very sore."),
+            ), listOf("name", "exercises")), strict = true) {
+            a.startOneOffWorkout(it.req("name"), it.oneOffExercises(), it.loc("location"), it.int("energy"), it.int("soreness"))
+        },
         CoachTool("log_set", "Log a set in the live workout, or add a missed set to a finished one (session_exercise_id from get_workout). Weight is in the user's units (0 for bodyweight); for holds and carries reps means seconds.",
             Schema.obj(mapOf(
                 "session_exercise_id" to Schema.str("From get_live_workout or get_workout."),
@@ -304,6 +321,11 @@ private fun JsonObject.bool(k: String): Boolean? = (this[k] as? JsonPrimitive)?.
 private fun JsonObject.loc(k: String): Location? = str(k)?.let(Location::valueOf)
 private fun JsonObject.equipment(k: String): Set<Equipment>? =
     (this[k] as? JsonArray)?.map { Equipment.valueOf(it.jsonPrimitive.content) }?.toSet()
+
+internal fun JsonObject.oneOffExercises(): List<SlotSpec> = getValue("exercises").jsonArray.map { e ->
+    val o = e.jsonObject
+    SlotSpec(o.req("exercise_id"), o.int("sets") ?: 3, o.int("rep_low") ?: 8, o.int("rep_high") ?: 12)
+}
 
 internal fun JsonObject.programSpec(): ProgramSpec = ProgramSpec(
     name = req("name"),

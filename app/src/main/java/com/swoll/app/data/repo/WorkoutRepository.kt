@@ -6,6 +6,7 @@ import com.swoll.app.data.db.ProgramSlotEntity
 import com.swoll.app.data.db.ReadinessCheckInEntity
 import com.swoll.app.data.db.SessionExerciseEntity
 import com.swoll.app.data.db.SetLogEntity
+import com.swoll.app.data.db.SlotSpec
 import com.swoll.app.data.db.SwollDatabase
 import com.swoll.app.data.db.WorkoutSessionEntity
 import com.swoll.app.domain.CalorieEstimator
@@ -150,19 +151,23 @@ class WorkoutRepository(
         } else {
             programs.nextDay()
         }
+        return TodayPlan(day, location, planItems(location, day?.slots.orEmpty().map { SlotSpec(it.exerciseId, it.sets, it.repLow, it.repHigh, it.notes) to it }))
+    }
+
+    /** Each exercise swapped for what the location's equipment allows, with its progression target. */
+    private suspend fun planItems(location: Location, specs: List<Pair<SlotSpec, ProgramSlotEntity?>>): List<PlannedItem> {
         val units = profile.get().units
         val equipment = profile.equipment(location)
         val lib = library()
         val withHistory = db.sets().exercisesWithHistory().toSet()
-        val items = day?.slots.orEmpty().map { slot ->
-            val original = exercise(slot.exerciseId)
+        return specs.map { (spec, slot) ->
+            val original = exercise(spec.exerciseId)
             val resolved = SubstitutionEngine.resolve(original, equipment, lib.values.toList(), withHistory)
             val ex = resolved ?: original
-            val (low, high) = repRangeFor(ex, slot)
-            val rec = ProgressionEngine.recommend(ex, low, high, slot.sets, db.sets().lastSessionSets(ex.id), units, db.sets().historyForExercise(ex.id), startingLoad(ex))
-            PlannedItem(slot, original, ex, resolved != null, slot.sets, low, high, rec)
+            val (low, high) = repRangeFor(ex, original.id, spec.repLow, spec.repHigh)
+            val rec = ProgressionEngine.recommend(ex, low, high, spec.sets, db.sets().lastSessionSets(ex.id), units, db.sets().historyForExercise(ex.id), startingLoad(ex))
+            PlannedItem(slot, original, ex, resolved != null, spec.sets, low, high, rec)
         }
-        return TodayPlan(day, location, items)
     }
 
     /**
@@ -177,10 +182,10 @@ class WorkoutRepository(
     }
 
     /** Slot ranges suit the programmed lift; a swap to an unloaded variation uses that variation's own range. */
-    private fun repRangeFor(ex: ExerciseEntity, slot: ProgramSlotEntity): Pair<Int, Int> =
-        if (ex.id != slot.exerciseId && ex.loadType in setOf(LoadType.BODYWEIGHT, LoadType.BAND, LoadType.TIMED)) {
+    private fun repRangeFor(ex: ExerciseEntity, originalId: String, repLow: Int, repHigh: Int): Pair<Int, Int> =
+        if (ex.id != originalId && ex.loadType in setOf(LoadType.BODYWEIGHT, LoadType.BAND, LoadType.TIMED)) {
             ex.repRangeLow to ex.repRangeHigh
-        } else slot.repLow to slot.repHigh
+        } else repLow to repHigh
 
     // ---------------------------------------------------------------- session lifecycle
 
@@ -215,12 +220,29 @@ class WorkoutRepository(
 
     suspend fun start(location: Location, readiness: ReadinessScale, energy: Int?, soreness: Int?, dayId: String? = null): WorkoutSessionEntity {
         db.sessions().active()?.let { return it }
-        focus.value = null
         val plan = plan(location, dayId)
+        return begin(plan, plan.day?.day?.name ?: "Workout", readiness, energy, soreness)
+    }
+
+    /**
+     * Starts a workout that isn't a program day, such as an extra session in the week. It has no program day,
+     * so the rotation doesn't move; its lifts still count toward each exercise's history and progression.
+     */
+    suspend fun startOneOff(name: String, location: Location, exercises: List<SlotSpec>, readiness: ReadinessScale, energy: Int?, soreness: Int?): WorkoutSessionEntity {
+        db.sessions().active()?.let { error("\"${it.name}\" is still in progress. Finish or abandon it first.") }
+        require(name.isNotBlank()) { "Name the workout" }
+        require(exercises.isNotEmpty()) { "Give at least one exercise" }
+        exercises.forEach { require(it.sets in 1..10 && it.repLow in 1..it.repHigh && it.repHigh <= 100) { "Sets 1 to 10 and a rep range of 1..high, at most 100" } }
+        return begin(TodayPlan(null, location, planItems(location, exercises.map { it to null })), name.trim(), readiness, energy, soreness)
+    }
+
+    private suspend fun begin(plan: TodayPlan, name: String, readiness: ReadinessScale, energy: Int?, soreness: Int?): WorkoutSessionEntity {
+        focus.value = null
+        val location = plan.location
         val units = profile.get().units
         val now = System.currentTimeMillis()
         val session = WorkoutSessionEntity(
-            programDayId = plan.day?.day?.id, name = plan.day?.day?.name ?: "Workout", location = location,
+            programDayId = plan.day?.day?.id, name = name, location = location,
             startedAt = now, readiness = readiness, energy = energy, soreness = soreness,
         )
         db.withTransaction {
@@ -604,6 +626,13 @@ class WorkoutRepository(
     suspend fun weekSets(): List<SetLogEntity> {
         val monday = LocalDate.now().with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
         return db.sets().finishedSince(monday.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli())
+    }
+
+    /** Estimated recovery per muscle from the last 48 h of finished workouts, least recovered first. */
+    suspend fun muscleRecovery(): List<com.swoll.app.domain.MuscleFreshness> {
+        val now = System.currentTimeMillis()
+        val from = now - (com.swoll.app.domain.MuscleRecovery.WINDOW_HOURS * 3_600_000).toLong()
+        return com.swoll.app.domain.MuscleRecovery.estimate(db.sets().finishedSince(from), library(), now)
     }
 
     suspend fun sessionsSince(fromMillis: Long): List<WorkoutSessionEntity> = db.sessions().finishedSince(fromMillis)

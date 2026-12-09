@@ -22,7 +22,9 @@ Your history is kept per exercise, so when you go back to the gym your barbell n
 
 ### Picking a day
 
-Today shows your program's days with the next one in rotation marked "up next". Tap another day to do that one instead.
+Today shows your program's days with the next one in rotation marked "up next". Tap another day to do that one instead. Want an extra session this week, or something that isn't in your program, like an arms day? Ask Coach for a one-off workout. It builds and starts it without changing your program or moving the rotation, and favours muscles that have recovered.
+
+Under the day you've picked, Today lists any of its muscles that are still recovering, with an estimated percentage. It's an estimate: a muscle counts as fully recovered 48 hours after you train it, a window Swoll chose to match the 36 to 48 hours that muscle protein synthesis stays raised after a session (ACSM 2009 position stand). That window, the steady fade across it and the cost of each set (ten hard sets take a muscle to 0%) are Swoll's own numbers, not published ones.
 
 ### Readiness check-in
 
@@ -43,7 +45,7 @@ The first time you do a lift, its weight comes from published research, not a gu
 
 Weights and reps move up on their own. Each set has its own rep target, and every session one set climbs a rep, first set first. Once every set reaches the top of the range, the weight goes up one step and the reps restart where your estimated one-rep max says you can work with two reps in reserve. A session rated Easy climbs two sets; a Hard set holds things where they are. Weights round to standard steps (for example 5 lb dumbbells), not your own plates. If a lift stays at the same weight for three full sessions without adding a rep, the next session drops it about 10% so you can build back up, and Today says why.
 
-Exercises don't have to go in order. Tap another exercise's name to do it next, or use its menu to swap it for something your equipment allows (joint-friendly only, if you like) or skip it.
+Exercises don't have to go in order. Tap another exercise's name to do it next, or use its menu to swap it for something your equipment allows (joint-friendly only, if you like) or skip it. If a rack, bench or cable station is taken, mark it in the swap list and the options leave it out.
 
 Short on time or energy? Tap End early: the sets you've logged are saved and count, and the rest are skipped. Weight only goes up next time on lifts where you finished every set. If you'd rather the session not count at all, use the menu and Abandon workout, which throws away everything logged in it.
 

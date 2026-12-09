@@ -373,8 +373,9 @@ private fun ExerciseCard(e: LiveExercise, units: Units, isCurrent: Boolean, vm: 
 @Composable
 private fun SwapDialog(e: LiveExercise, vm: WorkoutViewModel, onDismiss: () -> Unit) {
     var jointFriendly by remember { mutableStateOf(false) }
-    val options by androidx.compose.runtime.produceState<List<com.swoll.app.data.db.ExerciseEntity>?>(null, jointFriendly) {
-        value = vm.alternatives(e, jointFriendly)
+    var taken by remember { mutableStateOf(emptySet<com.swoll.app.domain.Equipment>()) }
+    val options by androidx.compose.runtime.produceState<List<com.swoll.app.data.db.ExerciseEntity>?>(null, jointFriendly, taken) {
+        value = vm.alternatives(e, jointFriendly, taken)
     }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -382,6 +383,15 @@ private fun SwapDialog(e: LiveExercise, vm: WorkoutViewModel, onDismiss: () -> U
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 FilterChip(selected = jointFriendly, onClick = { jointFriendly = !jointFriendly }, label = { Text("Joint-friendly only") })
+                // Picks the one item that's occupied: a taken rack shouldn't also rule out the bench a dumbbell press needs.
+                if (e.exercise.equipment.isNotEmpty()) {
+                    Text("Taken right now:", style = MaterialTheme.typography.labelMedium)
+                    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        e.exercise.equipment.forEach { eq ->
+                            FilterChip(selected = eq in taken, onClick = { taken = if (eq in taken) taken - eq else taken + eq }, label = { Text(eq.label) })
+                        }
+                    }
+                }
                 when (val list = options) {
                     null -> Text("Finding options...")
                     emptyList<com.swoll.app.data.db.ExerciseEntity>() -> Text("Nothing in the library fits your equipment here. Ask Coach for ideas.")

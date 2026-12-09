@@ -24,8 +24,8 @@ class WorkoutViewModel(private val c: AppContainer) : ViewModel() {
 
     fun select(id: String) = c.workouts.focus(id)
 
-    suspend fun alternatives(e: LiveExercise, jointFriendly: Boolean) =
-        runCatching { c.workouts.alternatives(e.entry.id, jointFriendly, emptySet()) }.getOrDefault(emptyList())
+    suspend fun alternatives(e: LiveExercise, jointFriendly: Boolean, taken: Set<com.swoll.app.domain.Equipment>) =
+        runCatching { c.workouts.alternatives(e.entry.id, jointFriendly, taken) }.getOrDefault(emptyList())
 
     fun swap(e: LiveExercise, exerciseId: String) = viewModelScope.launch {
         runCatching { c.workouts.swap(e.entry.id, exerciseId) }

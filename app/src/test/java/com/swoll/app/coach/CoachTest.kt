@@ -92,6 +92,16 @@ class CoachToolsTest {
         assertEquals("goblet_squat", spec.days.single().slots.single().exerciseId)
     }
 
+    @Test fun parsesOneOffExercises() {
+        val input = Json.parseToJsonElement(
+            """{"name":"Extra: Arms","exercises":[{"exercise_id":"dumbbell_curl","sets":3,"rep_low":10,"rep_high":15},{"exercise_id":"hammer_curl","sets":2,"rep_low":8,"rep_high":12}]}""",
+        ).jsonObject
+        val exercises = input.oneOffExercises()
+        assertEquals(listOf("dumbbell_curl", "hammer_curl"), exercises.map { it.exerciseId })
+        assertEquals(10, exercises[0].repLow)
+        assertEquals(2, exercises[1].sets)
+    }
+
     @Test fun rejectsInvalidProgram() {
         val a = AppActions(AppContainer(ContextWrapper(null)))
         val bad = Json.parseToJsonElement(

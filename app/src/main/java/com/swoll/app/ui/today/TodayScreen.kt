@@ -69,6 +69,8 @@ data class TodayState(
     val nextDayId: String? = null,
     val selectedDayId: String? = null,
     val recovery: RecoverySnapshot = RecoverySnapshot(),
+    /** Estimated per-muscle recovery from recent lifting, least recovered first. */
+    val muscleRecovery: List<com.swoll.app.domain.MuscleFreshness> = emptyList(),
     val healthConnected: Boolean = false,
     val healthAvailable: Boolean = false,
     val workoutInProgress: Boolean = false,
@@ -97,7 +99,7 @@ class TodayViewModel(val c: AppContainer) : ViewModel() {
             val chosen = _state.value.selectedDayId?.takeIf { id -> program?.days?.any { it.day.id == id } == true }
             val fresh = TodayState(
                 loading = false, location = p.currentLocation, units = p.units,
-                plan = c.workouts.plan(p.currentLocation, chosen), recovery = recovery,
+                plan = c.workouts.plan(p.currentLocation, chosen), recovery = recovery, muscleRecovery = c.workouts.muscleRecovery(),
                 programName = program?.program?.name, days = program?.days.orEmpty(), nextDayId = next, selectedDayId = chosen,
                 healthConnected = connected, healthAvailable = c.healthManager.available,
                 workoutInProgress = c.workouts.active() != null, onboarded = p.onboarded,
@@ -199,6 +201,14 @@ fun TodayScreen(onOpenWorkout: () -> Unit, onOpenOnboarding: () -> Unit, modifie
                     button = (if (s.workoutInProgress) "Resume workout" else "Start workout").takeUnless { checkIn },
                     enabled = plan.items.isNotEmpty() || s.workoutInProgress,
                     onClick = { if (s.workoutInProgress) onOpenWorkout() else checkIn = true },
+                )
+            }
+            val trained = plan.items.flatMap { it.exercise.primaryMuscles }.toSet()
+            val recovering = s.muscleRecovery.filter { it.muscle in trained && it.percent < 100 }
+            if (recovering.isNotEmpty() && !s.workoutInProgress) item {
+                Text(
+                    "Still recovering (estimate): " + recovering.joinToString { "${it.muscle.label} ${it.percent}%" },
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             items(plan.items, key = { it.slot?.id ?: it.exercise.id }) { item ->

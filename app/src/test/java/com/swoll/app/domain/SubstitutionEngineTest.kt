@@ -14,6 +14,12 @@ class SubstitutionEngineTest {
         assertEquals("dumbbell_bench_press", result?.id)
     }
 
+    @Test fun takenRackStillOffersDumbbellBench() {
+        val options = SubstitutionEngine.alternatives(TestData.exercise("barbell_bench_press"), EquipmentDefaults.GYM - Equipment.SQUAT_RACK, lib)
+        assertTrue(options.any { it.id == "dumbbell_bench_press" })
+        assertTrue(options.none { Equipment.SQUAT_RACK in it.equipment })
+    }
+
     @Test fun keepsExerciseWhenEquipmentAvailable() {
         val original = TestData.exercise("barbell_bench_press")
         assertSame(original, SubstitutionEngine.resolve(original, EquipmentDefaults.GYM, lib))

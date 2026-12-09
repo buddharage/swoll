@@ -4,6 +4,7 @@ import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.swoll.app.data.db.Seeder
+import com.swoll.app.data.db.SlotSpec
 import com.swoll.app.data.db.SwollDatabase
 import com.swoll.app.data.repo.HealthRepository
 import com.swoll.app.data.repo.ProfileRepository
@@ -16,6 +17,7 @@ import com.swoll.app.health.HealthConnectManager
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -58,6 +60,20 @@ class WorkoutRepositoryTest {
         val r = workouts.compress(20)
         assertTrue(r.changes.isNotEmpty())
         assertTrue("estimate ${r.estimatedMinutes}", r.fits && r.estimatedMinutes <= 20)
+    }
+
+    @Test fun oneOffWorkoutLeavesRotationAlone() = runTest {
+        val programs = ProgramRepository(db)
+        val next = programs.nextDay()!!.day.id
+        val s = workouts.startOneOff("Extra: Arms", Location.GYM, listOf(SlotSpec("dumbbell_curl", 3, 10, 15)), ReadinessScale.NORMAL, null, null)
+        assertNull(s.programDayId)
+        val curl = workouts.live()!!.exercises.single()
+        assertEquals("dumbbell_curl", curl.exercise.id)
+        assertEquals(3, curl.entry.targetSets)
+        assertTrue(runCatching { workouts.startOneOff("Again", Location.GYM, listOf(SlotSpec("dumbbell_curl", 3, 10, 15)), ReadinessScale.NORMAL, null, null) }.isFailure)
+        workouts.logSet(curl.entry.id, 10.0, 12, null, false)
+        workouts.finish()
+        assertEquals(next, programs.nextDay()!!.day.id)
     }
 
     @Test fun homeSwapsGymExercises() = runTest {

@@ -153,7 +153,9 @@ fun WorkoutScreen(onFinished: () -> Unit, onExit: () -> Unit, modifier: Modifier
             message?.let { item { Text(it, color = MaterialTheme.colorScheme.error) } }
             if (!session.session.warmupDone) item {
                 val custom by vm.customWarmup.collectAsStateWithLifecycle()
-                SectionCard("5-minute warm-up") {
+                val health by vm.healthNotes.collectAsStateWithLifecycle()
+            SectionCard("5-minute warm-up") {
+                com.swoll.app.domain.StartingLoad.cautions(health).forEach { Text(it, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium) }
                     if (custom != null) {
                         Text(custom!!)
                     } else {

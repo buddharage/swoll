@@ -52,14 +52,17 @@ object ProgressionEngine {
         units: Units,
         /** Earlier working sets for this exercise across sessions; used only to spot a stall. */
         history: List<SetLogEntity> = emptyList(),
+        /** First-session weight personalised by [StartingLoad]; without it the library default is used. */
+        start: StartingLoad.Result? = null,
     ): Recommendation {
         val working = lastSession.filter { !it.isWarmup }
         val loaded = Loading.isLoaded(exercise.loadType)
 
         val bottom = List(plannedSets) { repLow }
         if (working.isEmpty()) {
-            val start = if (loaded) Loading.roundKg(exercise.startWeightKg, exercise.loadType, units) else 0.0
-            return Recommendation(start, repLow, false, "First time: start light and own the form.", setReps = bottom)
+            val weight = if (!loaded) 0.0 else start?.weightKg ?: Loading.roundKg(exercise.startWeightKg, exercise.loadType, units)
+            val basis = start?.takeIf { loaded }?.let { " Starting weight: ${it.basis}." } ?: ""
+            return Recommendation(weight, repLow, false, "First time: start light and own the form.$basis", setReps = bottom)
         }
 
         val lastWeight = working.maxOf { it.weightKg }

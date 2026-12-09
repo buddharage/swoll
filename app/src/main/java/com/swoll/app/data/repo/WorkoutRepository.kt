@@ -131,6 +131,12 @@ class WorkoutRepository(
 
     fun focus(sessionExerciseId: String?) { focus.value = sessionExerciseId }
 
+    /** First-session weight for [ex] from the user's sex, body weight, age and health notes. */
+    suspend fun startingLoad(ex: ExerciseEntity): com.swoll.app.domain.StartingLoad.Result {
+        val p = profile.get()
+        return com.swoll.app.domain.StartingLoad.forExercise(ex, p.sex, health.currentWeightKg(p.bodyWeightKg), p.age, p.injuries, p.units)
+    }
+
     suspend fun library(): Map<String, ExerciseEntity> =
         libraryCache ?: db.exercises().all().associateBy { it.id }.also { if (it.isNotEmpty()) libraryCache = it }
 
@@ -153,7 +159,7 @@ class WorkoutRepository(
             val resolved = SubstitutionEngine.resolve(original, equipment, lib.values.toList(), withHistory)
             val ex = resolved ?: original
             val (low, high) = repRangeFor(ex, slot)
-            val rec = ProgressionEngine.recommend(ex, low, high, slot.sets, db.sets().lastSessionSets(ex.id), units, db.sets().historyForExercise(ex.id))
+            val rec = ProgressionEngine.recommend(ex, low, high, slot.sets, db.sets().lastSessionSets(ex.id), units, db.sets().historyForExercise(ex.id), startingLoad(ex))
             PlannedItem(slot, original, ex, resolved != null, slot.sets, low, high, rec)
         }
         return TodayPlan(day, location, items)
@@ -165,7 +171,7 @@ class WorkoutRepository(
      */
     private suspend fun liveSetReps(ex: ExerciseEntity, e: SessionExerciseEntity, lastTime: List<SetLogEntity>, units: com.swoll.app.domain.Units): List<Int> {
         // With history, so a deload shows the same bottom-of-range ladder here as on Today.
-        val rec = ProgressionEngine.recommend(ex, e.repLow, e.repHigh, e.targetSets, lastTime, units, db.sets().historyForExercise(ex.id))
+        val rec = ProgressionEngine.recommend(ex, e.repLow, e.repHigh, e.targetSets, lastTime, units, db.sets().historyForExercise(ex.id), startingLoad(ex))
         val target = e.targetWeightKg ?: 0.0
         return if (target > rec.weightKg + 1e-6) List(e.targetSets) { e.repLow } else rec.setReps.take(e.targetSets)
     }
@@ -403,7 +409,7 @@ class WorkoutRepository(
         val high = if (unloaded) replacement.repRangeHigh else se.repHigh
         val rec = ProgressionEngine.recommend(
             replacement, low, high, se.targetSets, db.sets().lastSessionSets(replacement.id, se.sessionId), units,
-            db.sets().historyForExercise(replacement.id),
+            db.sets().historyForExercise(replacement.id), startingLoad(replacement),
         )
         val now = System.currentTimeMillis()
         if (done == 0) {

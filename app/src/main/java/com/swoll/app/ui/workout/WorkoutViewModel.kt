@@ -46,6 +46,9 @@ class WorkoutViewModel(private val c: AppContainer) : ViewModel() {
 
     fun warmupDrills(session: LiveSession) = WarmupRoutineBuilder.build(session.exercises.map { it.exercise.pattern })
 
+    /** The profile's injuries and conditions text, for the warm-up's safety notes. */
+    val healthNotes: StateFlow<String> = c.profile.observe().map { it.injuries }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), "")
+
     fun prefill(e: LiveExercise) = SetPrefill.next(
         e.entry.targetWeightKg, e.entry.repLow, e.entry.repHigh, e.sets, e.lastTime, e.warmups, e.setReps,
     )

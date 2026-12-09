@@ -3,6 +3,7 @@ import type { McpServer } from 'npm:@modelcontextprotocol/server@^2.0.0'
 import { z } from 'npm:zod@^4.3.6'
 
 import { ACTIVITY_MET, estimateKcal } from './calories.ts'
+import { startingLoad } from './starting_load.ts'
 
 // deno-lint-ignore no-explicit-any
 type Db = any
@@ -32,7 +33,7 @@ const toUser = (kg: number, u: string) => round1(u === 'LB' ? kg * LB_PER_KG : k
 const toKg = (v: number, u: string) => (u === 'LB' ? v / LB_PER_KG : v)
 
 async function library(db: Db) {
-  const { data, error } = await db.from('swoll_exercises').select('id, name, pattern, primary_muscles, secondary_muscles, equipment, load_type, joint_friendly, rep_range_low, rep_range_high')
+  const { data, error } = await db.from('swoll_exercises').select('id, name, pattern, primary_muscles, secondary_muscles, equipment, load_type, joint_friendly, rep_range_low, rep_range_high, start_weight_kg')
   fail(error)
   return new Map<string, Db>((data ?? []).map((e: Db) => [e.id, e]))
 }
@@ -71,7 +72,7 @@ export const CLIENT_RULE = "Fit it to the user's age, sex and body weight (the c
 async function client(db: Db) {
   const today = Math.floor(Date.now() / 86400000)
   const [{ data: p, error }, { data: weighIn, error: e2 }] = await Promise.all([
-    db.from('swoll_user_profile').select('units, birth_date, birth_year, sex, height_cm, body_weight_kg').eq('id', 'profile').maybeSingle(),
+    db.from('swoll_user_profile').select('units, birth_date, birth_year, sex, height_cm, body_weight_kg, injuries').eq('id', 'profile').maybeSingle(),
     db.from('swoll_daily_recovery').select('weight_kg').not('weight_kg', 'is', null).is('deleted_at', null)
       .gte('epoch_day', today - 90).order('epoch_day', { ascending: false }).limit(1),
   ])
@@ -89,7 +90,7 @@ async function client(db: Db) {
   const sex: string | null = p?.sex ?? null
   const unknown = [age == null && 'age', sex == null && 'sex', weightKg == null && 'body_weight'].filter(Boolean)
   return {
-    age, sex, weightKg, heightCm,
+    age, sex, weightKg, heightCm, lb, notes: (p?.injuries ?? '') as string,
     block: {
       age, sex, body_weight: weightKg == null ? null : toUser(weightKg, u),
       body_weight_source: hcKg != null ? 'Health Connect' : weightKg != null ? 'entered by user' : null,
@@ -290,19 +291,28 @@ export function registerTools(server: McpServer, db: Db) {
   })
 
   server.registerTool('search_exercises', {
-    description: 'Search the Swoll exercise library. Only ids returned here are valid in other tools.',
+    description: "Search the Swoll exercise library, with each lift's first-session starting weight for this user and how it was set. Only ids returned here are valid in other tools.",
     inputSchema: z.object({
       query: z.string().optional(), pattern: z.enum(PATTERNS).optional(), joint_friendly_only: z.boolean().default(false),
     }), annotations: { readOnlyHint: true },
   }, async ({ query, pattern, joint_friendly_only }) => {
     const lib = await library(db)
+    const who = await client(db)
     const q = query?.toLowerCase()
+    const u = who.lb ? 'LB' : 'KG'
     return text([...lib.values()]
       .filter((e) => !q || e.name.toLowerCase().includes(q) || e.primary_muscles.some((m: string) => m.toLowerCase().includes(q)))
       .filter((e) => !pattern || e.pattern === pattern)
       .filter((e) => !joint_friendly_only || e.joint_friendly)
       .slice(0, 40)
-      .map((e) => ({ exercise_id: e.id, name: e.name, pattern: e.pattern, equipment: e.equipment, joint_friendly: e.joint_friendly, default_reps: `${e.rep_range_low}-${e.rep_range_high}` })))
+      .map((e) => {
+        const start = startingLoad(e, who.sex, who.weightKg, who.age, who.notes, who.lb)
+        return {
+          exercise_id: e.id, name: e.name, pattern: e.pattern, equipment: e.equipment, joint_friendly: e.joint_friendly,
+          default_reps: `${e.rep_range_low}-${e.rep_range_high}`,
+          ...(start.weightKg > 0 ? { starting_weight: toUser(start.weightKg, u), starting_weight_basis: start.basis } : {}),
+        }
+      }))
   })
 
   server.registerTool('save_program', {

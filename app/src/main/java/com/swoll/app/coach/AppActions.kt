@@ -165,7 +165,12 @@ class AppActions(private val c: AppContainer) {
                 .filter { equipment == null || equipment.containsAll(it.equipment) }
                 .filter { !jointFriendlyOnly || it.jointFriendly }
                 .sortedBy { it.name }.take(40)
-                .forEach { add(brief(it)) }
+                .forEach { e ->
+                    val start = c.workouts.startingLoad(e)
+                    add(JsonObject(brief(e) + buildJsonObject {
+                        if (Loading.isLoaded(e.loadType)) { put("starting_weight", w(start.weightKg)); put("starting_weight_basis", start.basis) }
+                    }))
+                }
         }
     }
 

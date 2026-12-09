@@ -65,6 +65,8 @@ class CoachRepository(private val c: AppContainer) {
         appendLine("local_time: ${ZonedDateTime.now().format(DateTimeFormatter.ofPattern("EEE yyyy-MM-dd HH:mm"))}")
         appendLine("location: ${p.currentLocation.name}; units: ${p.units.name.lowercase()}; onboarded: ${p.onboarded}")
         appendLine(clientLine(p.age, p.sex, c.health.currentWeightKg(p.bodyWeightKg), p.heightCm, p.units))
+        appendLine("health_notes: ${p.injuries.ifBlank { "none recorded" }}")
+        com.swoll.app.domain.StartingLoad.cautions(p.injuries).forEach { appendLine("caution: $it") }
         val r = c.health.today()
         if (!r.isEmpty) {
             appendLine("recovery: " + listOfNotNull(

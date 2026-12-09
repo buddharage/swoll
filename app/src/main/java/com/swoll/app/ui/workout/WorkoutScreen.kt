@@ -33,6 +33,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -78,7 +79,7 @@ import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 @Composable
-fun WorkoutScreen(onFinished: () -> Unit, onExit: () -> Unit, modifier: Modifier = Modifier) {
+fun WorkoutScreen(onFinished: () -> Unit, onExit: () -> Unit, onOpenCoach: () -> Unit, modifier: Modifier = Modifier) {
     val vm = appViewModel { WorkoutViewModel(it) }
     val live by vm.live.collectAsStateWithLifecycle()
     val units by vm.units.collectAsStateWithLifecycle()
@@ -129,10 +130,13 @@ fun WorkoutScreen(onFinished: () -> Unit, onExit: () -> Unit, modifier: Modifier
                                 Text(session.session.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Color.White)
                                 ElapsedText(session.session.startedAt)
                             }
-                            Button(
+                            // Only finishing gets the bold pill; ending early shouldn't look like the main action.
+                            if (allDone) Button(
                                 onClick = { confirmFinish = true },
                                 colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = HeroStart),
-                            ) { Text(if (allDone) "Finish" else "End early", fontWeight = FontWeight.Bold) }
+                            ) { Text("Finish", fontWeight = FontWeight.Bold) }
+                            else TextButton(onClick = { confirmFinish = true }, colors = ButtonDefaults.textButtonColors(contentColor = Color.White)) { Text("End early") }
+                            IconButton(onClick = onOpenCoach) { Icon(Icons.Default.Face, "Ask Coach", tint = Color.White) }
                             Box {
                                 IconButton(onClick = { menuOpen = true }) { Icon(Icons.Default.MoreVert, "More workout actions", tint = Color.White) }
                                 DropdownMenu(menuOpen, onDismissRequest = { menuOpen = false }) {
@@ -169,7 +173,7 @@ fun WorkoutScreen(onFinished: () -> Unit, onExit: () -> Unit, modifier: Modifier
                 }
             }
             items(session.exercises, key = { it.entry.id }) { e ->
-                ExerciseCard(e, units, isCurrent = active?.entry?.id == e.entry.id, vm, Modifier.animateItem())
+                ExerciseCard(e, units, isCurrent = active?.entry?.id == e.entry.id, vm, onOpenCoach, Modifier.animateItem())
             }
         }
     }
@@ -218,25 +222,29 @@ fun RestTimerBanner(modifier: Modifier = Modifier) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(s) { while (true) { now = System.currentTimeMillis(); delay(250) } }
     val remaining = s.remainingSeconds(now)
-    Card(modifier, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer, contentColor = MaterialTheme.colorScheme.onTertiaryContainer)) {
+    // Buttons use the banner's text colour: the default primary orange is unreadable on the violet container.
+    val onBanner = MaterialTheme.colorScheme.onTertiaryContainer
+    Card(modifier, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer, contentColor = onBanner)) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(if (s.finished || remaining == 0) "Rest over" else "Rest", style = MaterialTheme.typography.labelLarge)
                     Text("%d:%02d".format(remaining / 60, remaining % 60), style = MaterialTheme.typography.displaySmall)
                 }
-                TextButton(onClick = RestTimer::stop) { Text("Skip") }
+                TextButton(onClick = RestTimer::stop, colors = ButtonDefaults.textButtonColors(contentColor = onBanner)) { Text("Skip", fontWeight = FontWeight.Bold) }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { RestTimer.adjust(-15) }, modifier = Modifier.weight(1f)) { Text("-15s") }
-                OutlinedButton(onClick = { RestTimer.adjust(15) }, modifier = Modifier.weight(1f)) { Text("+15s") }
+                val colors = ButtonDefaults.outlinedButtonColors(contentColor = onBanner)
+                val border = androidx.compose.foundation.BorderStroke(1.dp, onBanner)
+                OutlinedButton(onClick = { RestTimer.adjust(-15) }, colors = colors, border = border, modifier = Modifier.weight(1f)) { Text("-15s") }
+                OutlinedButton(onClick = { RestTimer.adjust(15) }, colors = colors, border = border, modifier = Modifier.weight(1f)) { Text("+15s") }
             }
         }
     }
 }
 
 @Composable
-private fun ExerciseCard(e: LiveExercise, units: Units, isCurrent: Boolean, vm: WorkoutViewModel, modifier: Modifier = Modifier) {
+private fun ExerciseCard(e: LiveExercise, units: Units, isCurrent: Boolean, vm: WorkoutViewModel, onOpenCoach: () -> Unit, modifier: Modifier = Modifier) {
     var showCues by remember(e.entry.id) { mutableStateOf(false) }
     var showVideo by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<SetLogEntity?>(null) }
@@ -284,17 +292,17 @@ private fun ExerciseCard(e: LiveExercise, units: Units, isCurrent: Boolean, vm: 
                 if (!e.complete) Box {
                     IconButton(onClick = { menuOpen = true }) { Icon(Icons.Default.MoreVert, "More actions for ${e.exercise.name}") }
                     DropdownMenu(menuOpen, onDismissRequest = { menuOpen = false }) {
-                        if (!isCurrent) DropdownMenuItem(text = { Text("Do this one now") }, onClick = { menuOpen = false; vm.select(e.entry.id) })
                         DropdownMenuItem(text = { Text("Swap exercise") }, onClick = { menuOpen = false; swapping = true })
                         DropdownMenuItem(
                             text = { Text(if (e.workingDone == 0 && e.sets.isEmpty()) "Skip this exercise" else "Skip remaining sets") },
                             onClick = { menuOpen = false; skipping = true },
                         )
+                        DropdownMenuItem(text = { Text("Ask Coach") }, onClick = { menuOpen = false; onOpenCoach() })
                     }
                 }
             }
             if (!e.complete && !isCurrent) {
-                Text("Tap the name to do this one next", style = MaterialTheme.typography.labelSmall)
+                OutlinedButton(onClick = { vm.select(e.entry.id) }, colors = ButtonDefaults.outlinedButtonColors(contentColor = contentColor)) { Text("Do this next") }
             }
             if (e.lastTime.any { !it.isWarmup }) {
                 Text(

@@ -154,7 +154,8 @@ fun SwollNav() {
     }
     Scaffold(
         floatingActionButton = {
-            if (route != Routes.ONBOARDING && route != Routes.API_KEY) {
+            // The workout screen has its own Coach buttons: a floating one would cover the Log set button mid-list.
+            if (route != Routes.ONBOARDING && route != Routes.API_KEY && route != Routes.WORKOUT) {
                 ExtendedFloatingActionButton(onClick = { coachOpen = true }, icon = { Icon(Icons.Default.Face, null) }, text = { Text("Coach") })
             }
         },
@@ -197,6 +198,7 @@ fun SwollNav() {
                 WorkoutScreen(
                     onFinished = { nav.navigate(Routes.SUMMARY) { popUpTo(Routes.TODAY) } },
                     onExit = { nav.popBackStack(Routes.TODAY, inclusive = false) },
+                    onOpenCoach = { coachOpen = true },
                     modifier = m,
                 )
             }

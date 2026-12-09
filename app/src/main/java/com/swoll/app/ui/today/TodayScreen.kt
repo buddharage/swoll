@@ -277,23 +277,28 @@ private fun RecoveryCard(s: TodayState, onConnect: () -> Unit) {
         } else if (!s.healthConnected) {
             Text("Connect Health Connect so Coach can factor in your sleep and heart rate.")
             OutlinedButton(onClick = onConnect) { Text("Connect Health Connect") }
-        } else if (r.isEmpty) {
-            Text("No sleep or heart data yet today. Wear your watch to bed to get readiness insights.")
         } else {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Metric("Sleep", r.sleepMinutes?.let { "${it / 60}h ${it % 60}m" })
-                Metric("Resting HR", r.restingHeartRate?.let { "${it.toInt()} bpm" })
-                Metric("HRV", r.hrvRmssdMs?.let { "${it.toInt()} ms" })
-                Metric("Steps", r.steps?.toString())
+            // Only metrics with data get a tile; a row of "--" told the user nothing.
+            val metrics = listOfNotNull(
+                r.sleepMinutes?.let { "Sleep" to "${it / 60}h ${it % 60}m" },
+                r.restingHeartRate?.let { "Resting HR" to "${it.toInt()} bpm" },
+                r.hrvRmssdMs?.let { "HRV" to "${it.toInt()} ms" },
+                r.steps?.let { "Steps" to it.toString() },
+            )
+            if (metrics.isNotEmpty()) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                metrics.forEach { (label, value) -> Metric(label, value) }
+            }
+            if (r.sleepMinutes == null && r.restingHeartRate == null && r.hrvRmssdMs == null) {
+                Text("No sleep or heart data yet today. Wear your watch to bed to get readiness insights.")
             }
         }
     }
 }
 
 @Composable
-private fun Metric(label: String, value: String?) {
+private fun Metric(label: String, value: String) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(value ?: "--", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.secondary)
+        Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.secondary)
         Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

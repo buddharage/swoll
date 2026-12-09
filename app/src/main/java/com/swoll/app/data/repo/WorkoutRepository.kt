@@ -90,6 +90,26 @@ data class CompressResult(val changes: List<String>, val estimatedMinutes: Int, 
 /** Seconds of work per set used for time estimates, on top of the rest period. */
 private const val WORK_SECONDS_PER_SET = 40
 
+data class EditSessionResult(val session: WorkoutSessionEntity, val healthConnect: Boolean?)
+
+/** New start and end of a finished workout. The exact duration is kept unless [minutes] is given. */
+internal fun newTiming(oldStart: Long, oldEnd: Long, startedAt: Long?, minutes: Int?): Pair<Long, Long> {
+    minutes?.let { require(it in 1..600) { "Duration must be 1 to 600 minutes" } }
+    val start = startedAt ?: oldStart
+    return start to start + (minutes?.let { it * 60_000L } ?: (oldEnd - oldStart))
+}
+
+/**
+ * Sets of a workout moved to [newStart] and fitted before [newEnd]: each keeps its offset from the start,
+ * clamped to the new end. Returns only the sets whose time changed.
+ */
+internal fun retime(oldStart: Long, sets: List<SetLogEntity>, newStart: Long, newEnd: Long): List<SetLogEntity> {
+    return sets.mapNotNull { st ->
+        val t = (st.completedAt - oldStart + newStart).coerceIn(newStart, newEnd)
+        if (t == st.completedAt) null else st.copy(completedAt = t)
+    }
+}
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class WorkoutRepository(
     private val db: SwollDatabase,
@@ -204,10 +224,15 @@ class WorkoutRepository(
         require(reps in 0..500) { "Reps must be between 0 and 500" }
         require(weightKg in 0.0..1000.0) { "Weight out of range" }
         require(rpe == null || rpe in 1..10) { "RPE must be 1 to 10" }
-        val index = db.sets().forSession(se.sessionId).count { it.sessionExerciseId == se.id && it.isWarmup == isWarmup }
+        val inSession = db.sets().forSession(se.sessionId)
+        val index = inSession.count { it.sessionExerciseId == se.id && it.isWarmup == isWarmup }
+        // History, PRs and weekly volume key on completedAt, so a set added to a finished workout belongs inside it.
+        val session = requireNotNull(db.sessions().byId(se.sessionId))
+        val completedAt = session.endedAt?.let { end -> ((inSession.maxOfOrNull { it.completedAt } ?: session.startedAt) + 60_000).coerceAtMost(end) }
+            ?: System.currentTimeMillis()
         val row = SetLogEntity(
             sessionId = se.sessionId, sessionExerciseId = se.id, exerciseId = se.exerciseId,
-            setIndex = index, weightKg = weightKg, reps = reps, rpe = rpe, isWarmup = isWarmup,
+            setIndex = index, weightKg = weightKg, reps = reps, rpe = rpe, isWarmup = isWarmup, completedAt = completedAt,
         )
         db.sets().upsert(row)
         return row
@@ -231,6 +256,106 @@ class WorkoutRepository(
         val s = db.sets().byId(setId) ?: return
         val now = System.currentTimeMillis()
         db.sets().upsert(s.copy(deletedAt = now, updatedAt = now))
+    }
+
+    /**
+     * Edits a workout. Name, notes and location apply to any workout; start time and duration only to a finished one.
+     * Moving or shortening a finished workout moves its sets with it and recalculates calories and the Health Connect record.
+     */
+    suspend fun editSession(
+        sessionId: String, name: String? = null, startedAt: Long? = null, minutes: Int? = null,
+        notes: String? = null, location: Location? = null,
+    ): EditSessionResult {
+        val s = db.sessions().byId(sessionId)?.takeIf { it.deletedAt == null } ?: error("No workout $sessionId")
+        val end = s.endedAt
+        require(end != null || (startedAt == null && minutes == null)) { "Start time and duration can only change on a finished workout" }
+        val now = System.currentTimeMillis()
+        var next = s.copy(
+            name = name?.takeIf { it.isNotBlank() } ?: s.name, notes = notes ?: s.notes,
+            location = location ?: s.location, updatedAt = now,
+        )
+        if (end == null) {
+            db.sessions().upsert(next)
+            return EditSessionResult(next, null)
+        }
+        val (newStart, newEnd) = newTiming(s.startedAt, end, startedAt, minutes)
+        require(newEnd <= now + 60_000) { "A finished workout can't end in the future" }
+        val retimed = retime(s.startedAt, db.sets().forSession(s.id), newStart, newEnd)
+        next = next.copy(startedAt = newStart, endedAt = newEnd)
+        val timingChanged = next.startedAt != s.startedAt || next.endedAt != s.endedAt || next.location != s.location
+        val warmupOnly = s.activity == null && s.warmupDone && db.sets().forSession(s.id).none { !it.isWarmup }
+        if (timingChanged) {
+            val p = profile.get()
+            val kcal = CalorieEstimator.estimate(
+                (newEnd - newStart) / 60_000.0, health.currentWeightKg(p.bodyWeightKg), next.location, warmupOnly,
+                age = p.age, heightCm = p.heightCm, sex = p.sex, activity = s.activity,
+            )
+            next = next.copy(activeKcal = kcal.activeKcal, totalKcal = kcal.totalKcal)
+        }
+        db.withTransaction {
+            db.sessions().upsert(next)
+            retimed.forEach { db.sets().upsert(it.copy(updatedAt = now)) }
+        }
+        var hc: Boolean? = null
+        if (timingChanged && s.healthConnectRecordId != null) {
+            val id = runCatching {
+                health.manager.deleteWorkout(s.id)
+                health.manager.writeWorkout(
+                    WorkoutForHealth(
+                        s.id, "Swoll: ${next.name}", next.location, warmupOnly, Instant.ofEpochMilli(next.startedAt),
+                        Instant.ofEpochMilli(next.endedAt!!), next.activeKcal ?: 0.0, next.totalKcal ?: 0.0, s.activity,
+                    ),
+                )
+            }.getOrNull()
+            hc = id != null
+            if (id != null) {
+                next = next.copy(healthConnectRecordId = id, updatedAt = System.currentTimeMillis())
+                db.sessions().upsert(next)
+            }
+        }
+        return EditSessionResult(next, hc)
+    }
+
+    /** Adds an exercise to a live or finished workout, after the others. */
+    suspend fun addSessionExercise(sessionId: String, exerciseId: String, targetSets: Int, repLow: Int, repHigh: Int, targetWeightKg: Double?): SessionExerciseEntity {
+        val s = db.sessions().byId(sessionId)?.takeIf { it.deletedAt == null } ?: error("No workout $sessionId")
+        requireNotNull(db.exercises().byId(exerciseId)) { "Unknown exercise id $exerciseId" }
+        val row = SessionExerciseEntity(
+            sessionId = s.id, position = (db.sessions().exercises(s.id).maxOfOrNull { it.position } ?: -1) + 1, slotId = null,
+            exerciseId = exerciseId, targetSets = targetSets, repLow = repLow, repHigh = repHigh, targetWeightKg = targetWeightKg,
+        )
+        validateTargets(row)
+        db.sessions().upsertExercises(listOf(row))
+        return row
+    }
+
+    /** Changes the targets of one exercise in a workout. Null keeps the current value. */
+    suspend fun editSessionExercise(sessionExerciseId: String, targetSets: Int?, repLow: Int?, repHigh: Int?, targetWeightKg: Double?): SessionExerciseEntity {
+        val se = db.sessions().sessionExercise(sessionExerciseId)?.takeIf { it.deletedAt == null } ?: error("No exercise $sessionExerciseId in a workout")
+        val next = se.copy(
+            targetSets = targetSets ?: se.targetSets, repLow = repLow ?: se.repLow, repHigh = repHigh ?: se.repHigh,
+            targetWeightKg = targetWeightKg ?: se.targetWeightKg, updatedAt = System.currentTimeMillis(),
+        )
+        validateTargets(next)
+        db.sessions().upsertExercises(listOf(next))
+        return next
+    }
+
+    private fun validateTargets(e: SessionExerciseEntity) {
+        require(e.targetSets in 0..10) { "Sets must be 0 to 10" }
+        require(e.repLow in 1..e.repHigh && e.repHigh <= 100) { "Rep range must be 1..high, at most 100" }
+        require(e.targetWeightKg == null || e.targetWeightKg in 0.0..1000.0) { "Weight out of range" }
+    }
+
+    /** Removes an exercise and every set logged for it from a workout. */
+    suspend fun removeSessionExercise(sessionExerciseId: String): SessionExerciseEntity {
+        val se = db.sessions().sessionExercise(sessionExerciseId)?.takeIf { it.deletedAt == null } ?: error("No exercise $sessionExerciseId in a workout")
+        val now = System.currentTimeMillis()
+        db.withTransaction {
+            db.sets().forSession(se.sessionId).filter { it.sessionExerciseId == se.id }.forEach { db.sets().upsert(it.copy(deletedAt = now, updatedAt = now)) }
+            db.sessions().upsertExercises(listOf(se.copy(deletedAt = now, updatedAt = now)))
+        }
+        return se
     }
 
     /** Ranked swaps for an exercise in the live workout, using what's available at this location. */

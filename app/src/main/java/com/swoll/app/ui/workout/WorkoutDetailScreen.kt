@@ -35,12 +35,15 @@ import com.swoll.app.ui.common.appViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
-class WorkoutDetailViewModel(private val c: AppContainer) : ViewModel() {
+class WorkoutDetailViewModel(val c: AppContainer) : ViewModel() {
     val detail = MutableStateFlow<SessionDetail?>(null)
     val loaded = MutableStateFlow(false)
     val units = MutableStateFlow(Units.LB)
     val message = MutableStateFlow<String?>(null)
     private var id: String? = null
+
+    /** Reads only: reload() also syncs, and a sync pull would trigger this again. */
+    suspend fun show() { id?.let { detail.value = c.workouts.detail(it) } }
 
     /** Null [sessionId] means the workout just finished, or the latest one if the app restarted since. */
     fun load(sessionId: String?) = viewModelScope.launch {
@@ -77,6 +80,7 @@ fun WorkoutDetailScreen(sessionId: String?, onDone: () -> Unit, modifier: Modifi
     val loaded by vm.loaded.collectAsStateWithLifecycle()
     val units by vm.units.collectAsStateWithLifecycle()
     LaunchedEffect(sessionId) { vm.load(sessionId) }
+    LaunchedEffect(sessionId) { vm.c.db.trainingChanges().collect { vm.show() } }
     val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as com.swoll.app.SwollApp
     // Health Connect status and Coach's tip only exist for the workout just finished in this run of the app.
     val fresh = app.container.lastFinish?.takeIf { it.session.id == d?.session?.id }

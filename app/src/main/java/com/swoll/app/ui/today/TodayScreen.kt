@@ -78,7 +78,7 @@ data class TodayState(
     val notice: String? = null,
 )
 
-class TodayViewModel(private val c: AppContainer) : ViewModel() {
+class TodayViewModel(val c: AppContainer) : ViewModel() {
     private val _state = MutableStateFlow(TodayState())
     val state: StateFlow<TodayState> = _state
 
@@ -95,7 +95,7 @@ class TodayViewModel(private val c: AppContainer) : ViewModel() {
             val program = c.programs.active()
             val next = c.programs.nextDay()?.day?.id
             val chosen = _state.value.selectedDayId?.takeIf { id -> program?.days?.any { it.day.id == id } == true }
-            _state.value = TodayState(
+            val fresh = TodayState(
                 loading = false, location = p.currentLocation, units = p.units,
                 plan = c.workouts.plan(p.currentLocation, chosen), recovery = recovery,
                 programName = program?.program?.name, days = program?.days.orEmpty(), nextDayId = next, selectedDayId = chosen,
@@ -103,6 +103,8 @@ class TodayViewModel(private val c: AppContainer) : ViewModel() {
                 workoutInProgress = c.workouts.active() != null, onboarded = p.onboarded,
                 requestPermissions = c.healthManager.requestablePermissions(),
             )
+            // Keeps a "class logged" notice that was set while this reload was reading.
+            _state.update { fresh.copy(notice = it.notice) }
         }.onFailure { e -> _state.update { it.copy(loading = false, error = e.message) } }
     }
 
@@ -147,6 +149,8 @@ fun TodayScreen(onOpenWorkout: () -> Unit, onOpenOnboarding: () -> Unit, modifie
     val permissions = rememberLauncherForActivityResult(HealthConnectManager.requestContract()) { vm.refresh() }
 
     LaunchedEffect(Unit) { vm.refresh() }
+    // Coach and sync pulls change the program, profile and workouts while this screen is open.
+    LaunchedEffect(Unit) { vm.c.db.trainingChanges().collect { vm.refresh() } }
 
     LazyColumn(
         modifier.padding(horizontal = 16.dp),

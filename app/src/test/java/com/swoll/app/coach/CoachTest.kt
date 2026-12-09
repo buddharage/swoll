@@ -60,7 +60,7 @@ class CoachToolsTest {
 
     @Test fun destructiveToolsNeedConfirmation() {
         assertEquals(
-            setOf("save_program", "finish_workout", "abandon_workout", "delete_workout"),
+            setOf("save_program", "finish_workout", "abandon_workout", "delete_workout", "remove_workout_exercise"),
             tools.all.filter { it.needsConfirmation }.map { it.name }.toSet(),
         )
     }

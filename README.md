@@ -57,7 +57,7 @@ When you finish, you get the total weight lifted, any personal records, the musc
 
 ### Coach
 
-The Coach button on every screen opens a chat with the AI trainer, and Coach can do anything you can do in the app: log or fix a set, swap an exercise, change your location, start the rest timer, edit your program, switch units, list or delete past workouts, or open a screen. Before it replaces your program, ends, abandons or deletes a workout, it asks you to confirm.
+The Coach button on every screen opens a chat with the AI trainer, and Coach can do anything you can do in the app: log or fix a set, swap an exercise, change your location, start the rest timer, edit your program (rename it, add, remove or change exercises), update your profile, equipment and units, list or delete past workouts, or open a screen. It can also fix a past workout: move it to another day or time, change how long it lasted, add a missed exercise or set, or remove one. Before it replaces your program, ends, abandons or deletes a workout, or removes an exercise from one, it asks you to confirm.
 
 During a workout there are four one-tap prompts:
 
@@ -104,7 +104,7 @@ Sync backs your training data up to a Supabase project, so a reinstall or a new 
 
 ### MCP server
 
-`supabase/functions/mcp` is an MCP server that lets Claude or Gemini read and edit your synced training data from their own apps. Sign-in uses the Supabase OAuth server (with dynamic client registration) on the `thai-db` project. Its consent screen is `docs/oauth/consent.html`, which GitHub Pages serves at `https://buddharage.github.io/swoll/oauth/consent`, the project's Site URL plus `/oauth/consent`.
+`supabase/functions/mcp` is an MCP server that lets Claude or Gemini read and edit your synced training data from their own apps: your profile and equipment, the program, past workouts and classes, and the workout you're doing right now. While the app is open it syncs every 15 seconds during a workout and every minute otherwise, so a change made from Claude shows up on the phone without a refresh. A workout moved or deleted this way keeps its old Health Connect entry, so make those changes through Coach when you can. Sign-in uses the Supabase OAuth server (with dynamic client registration) on the `thai-db` project. Its consent screen is `docs/oauth/consent.html`, which GitHub Pages serves at `https://buddharage.github.io/swoll/oauth/consent`, the project's Site URL plus `/oauth/consent`.
 
 Deploy with `supabase functions deploy mcp --project-ref <ref> --no-verify-jwt --use-api`. Don't run `supabase config push`, which would overwrite the shared project's settings. Once it's live, add `https://<ref>.supabase.co/functions/v1/mcp` in Claude under Settings > Connectors > Add custom connector. For Gemini CLI, add `{"mcpServers": {"swoll": {"httpUrl": "<same URL>"}}}` to `settings.json` and run `/mcp auth swoll`.
 

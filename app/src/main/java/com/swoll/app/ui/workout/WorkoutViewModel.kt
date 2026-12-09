@@ -29,12 +29,12 @@ class WorkoutViewModel(private val c: AppContainer) : ViewModel() {
 
     fun swap(e: LiveExercise, exerciseId: String) = viewModelScope.launch {
         runCatching { c.workouts.swap(e.entry.id, exerciseId) }
-            .onSuccess { c.workouts.focus(it.id) }
+            .onSuccess { c.workouts.focus(it.id); c.sync.syncIfSignedIn() }
             .onFailure { message.value = it.message }
     }
 
     fun skip(e: LiveExercise) = viewModelScope.launch {
-        runCatching { c.workouts.skipRemaining(e.entry.id) }.onFailure { message.value = it.message }
+        runCatching { c.workouts.skipRemaining(e.entry.id) }.onSuccess { c.sync.syncIfSignedIn() }.onFailure { message.value = it.message }
     }
     val hasCoach: Boolean get() = c.apiKeys.hasKey
 
@@ -50,19 +50,23 @@ class WorkoutViewModel(private val c: AppContainer) : ViewModel() {
         e.entry.targetWeightKg, e.entry.repLow, e.entry.repHigh, e.sets, e.lastTime, e.warmups,
     )
 
-    fun finishWarmup() = viewModelScope.launch { c.workouts.markWarmupDone() }
+    fun finishWarmup() = viewModelScope.launch { c.workouts.markWarmupDone(); c.sync.syncIfSignedIn() }
 
     fun logSet(e: LiveExercise, weightKg: Double, reps: Int, rpe: Int?, isWarmup: Boolean) = viewModelScope.launch {
         runCatching { c.workouts.logSet(e.entry.id, weightKg, reps, rpe, isWarmup) }
-            .onSuccess { if (SetPrefill.startsRestTimer(isWarmup)) RestTimer.start(c.context, e.exercise.name, e.restSeconds) }
+            .onSuccess {
+                if (SetPrefill.startsRestTimer(isWarmup)) RestTimer.start(c.context, e.exercise.name, e.restSeconds)
+                // Pushed straight away so Claude or Gemini, through the MCP server, sees the set between sets.
+                c.sync.syncIfSignedIn()
+            }
             .onFailure { message.value = it.message }
     }
 
     fun editSet(id: String, weightKg: Double, reps: Int, rpe: Int?, isWarmup: Boolean) = viewModelScope.launch {
-        runCatching { c.workouts.editSet(id, weightKg, reps, rpe, isWarmup, clearRpe = rpe == null) }.onFailure { message.value = it.message }
+        runCatching { c.workouts.editSet(id, weightKg, reps, rpe, isWarmup, clearRpe = rpe == null) }.onSuccess { c.sync.syncIfSignedIn() }.onFailure { message.value = it.message }
     }
 
-    fun deleteSet(id: String) = viewModelScope.launch { c.workouts.deleteSet(id) }
+    fun deleteSet(id: String) = viewModelScope.launch { c.workouts.deleteSet(id); c.sync.syncIfSignedIn() }
 
     fun finish(onDone: () -> Unit) = viewModelScope.launch {
         runCatching { c.workouts.finish() }

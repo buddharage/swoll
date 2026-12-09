@@ -7,6 +7,14 @@ type Db = any
 
 const LB_PER_KG = 2.2046226218
 const LOCATIONS = ['GYM', 'HOME', 'BODYWEIGHT'] as const
+const EQUIPMENT = ['BARBELL', 'SQUAT_RACK', 'BENCH', 'DUMBBELL', 'KETTLEBELL', 'CABLE', 'MACHINE', 'PULL_UP_BAR', 'RESISTANCE_BAND', 'DIP_STATION', 'MAT'] as const
+// Labels match ActivityType in the app, which names a logged class after its label.
+const ACTIVITY_LABELS = { YOGA: 'Yoga', CYCLING: 'Cycling / spin', PILATES: 'Pilates', HIIT: 'HIIT / bootcamp', RUNNING: 'Running', WALKING: 'Walking', SWIMMING: 'Swimming', DANCE: 'Dance', BOXING: 'Boxing / kickboxing', OTHER: 'Other' } as const
+const ACTIVITIES = Object.keys(ACTIVITY_LABELS) as [keyof typeof ACTIVITY_LABELS, ...(keyof typeof ACTIVITY_LABELS)[]]
+// Matches EquipmentDefaults in the app: a location with no saved row uses these.
+const DEFAULT_EQUIPMENT: Record<string, readonly string[]> = { GYM: EQUIPMENT, HOME: ['DUMBBELL', 'BENCH', 'PULL_UP_BAR', 'RESISTANCE_BAND', 'MAT'], BODYWEIGHT: [] }
+const SYNC_NOTE = 'It reaches the phone on the next sync.'
+const LIVE_NOTE = 'The phone shows it within about 15 seconds while the app is open.'
 const PATTERNS = ['HORIZONTAL_PUSH', 'VERTICAL_PUSH', 'HORIZONTAL_PULL', 'VERTICAL_PULL', 'SQUAT', 'HINGE', 'SINGLE_LEG', 'CORE', 'CARRY', 'ISOLATION'] as const
 
 const text = (v: unknown) => ({ content: [{ type: 'text' as const, text: typeof v === 'string' ? v : JSON.stringify(v, null, 1) }] })
@@ -21,7 +29,7 @@ const toUser = (kg: number, u: string) => round1(u === 'LB' ? kg * LB_PER_KG : k
 const toKg = (v: number, u: string) => (u === 'LB' ? v / LB_PER_KG : v)
 
 async function library(db: Db) {
-  const { data, error } = await db.from('swoll_exercises').select('id, name, pattern, primary_muscles, secondary_muscles, equipment, joint_friendly, rep_range_low, rep_range_high')
+  const { data, error } = await db.from('swoll_exercises').select('id, name, pattern, primary_muscles, secondary_muscles, equipment, load_type, joint_friendly, rep_range_low, rep_range_high')
   fail(error)
   return new Map<string, Db>((data ?? []).map((e: Db) => [e.id, e]))
 }
@@ -31,6 +39,67 @@ async function assertExercises(db: Db, ids: string[]) {
   const unknown = [...new Set(ids)].filter((id) => !lib.has(id))
   if (unknown.length) throw new Error(`Unknown exercise_id: ${unknown.join(', ')}. Use search_exercises.`)
   return lib
+}
+
+const STAMPED_TABLES = ['swoll_user_profile', 'swoll_location_equipment', 'swoll_programs', 'swoll_program_days', 'swoll_program_slots',
+  'swoll_workout_sessions', 'swoll_session_exercises', 'swoll_set_logs', 'swoll_readiness_checkins', 'swoll_daily_recovery']
+
+/**
+ * updated_at for a write: now, or just past the newest stamp the phone has pushed if its clock runs ahead of ours.
+ * The phone pulls rows newer than the newest stamp it has seen, and keeps its own row unless ours is newer, so a
+ * plain server time behind the phone's clock would never arrive.
+ */
+async function clock(db: Db): Promise<number> {
+  const newest = await Promise.all(STAMPED_TABLES.map(async (t) => {
+    const { data, error } = await db.from(t).select('updated_at').order('updated_at', { ascending: false }).limit(1)
+    fail(error)
+    return data?.[0]?.updated_at ?? 0
+  }))
+  return Math.max(Date.now(), ...newest.map((n: number) => n + 1))
+}
+
+/** Errors unless the update touched a row: RLS turns a missing or foreign id into zero rows, not an error. */
+async function updated(q: Promise<{ data: unknown[] | null; error: { message: string } | null }>, what: string) {
+  const { data, error } = await q
+  fail(error)
+  if (!data?.length) throw new Error(`No ${what}`)
+}
+
+async function liveRow(db: Db, table: string, id: string, what: string) {
+  const { data, error } = await db.from(table).select('*').eq('id', id).is('deleted_at', null).maybeSingle()
+  fail(error)
+  if (!data) throw new Error(`No ${what} ${id}`)
+  return data
+}
+
+const day = (ms: number) => new Date(ms).toISOString().slice(0, 10)
+/** True for a calendar date that exists: Date.parse rolls 2026-02-30 over to March. */
+const realDate = (d: string) => { const t = Date.parse(`${d}T00:00:00Z`); return !isNaN(t) && day(t) === d }
+const setText = (s: Db, u: string) => `${toUser(s.weight_kg, u)} x ${s.reps}${s.rpe ? ` @RPE${s.rpe}` : ''}`
+
+/** One workout with the ids every edit needs, in the user's units. */
+async function workoutDetail(db: Db, session_id: string) {
+  const u = await units(db)
+  const s = await liveRow(db, 'swoll_workout_sessions', session_id, 'workout')
+  const [{ data: entries, error }, { data: sets, error: e2 }] = await Promise.all([
+    db.from('swoll_session_exercises').select('*').eq('session_id', s.id).is('deleted_at', null).order('position'),
+    db.from('swoll_set_logs').select('*').eq('session_id', s.id).is('deleted_at', null).order('completed_at'),
+  ])
+  fail(error); fail(e2)
+  const lib = await library(db)
+  return text({
+    session_id: s.id, name: s.name, started_at: new Date(s.started_at).toISOString(),
+    ...(s.ended_at == null ? { in_progress: true } : { minutes: Math.round((s.ended_at - s.started_at) / 60000) }),
+    location: s.location, notes: s.notes, ...(s.activity ? { class: s.activity } : {}),
+    exercises: (entries ?? []).map((e: Db) => ({
+      session_exercise_id: e.id, exercise_id: e.exercise_id, name: lib.get(e.exercise_id)?.name ?? e.exercise_id,
+      target_sets: e.target_sets, reps: `${e.rep_low}-${e.rep_high}`,
+      ...(e.target_weight_kg == null ? {} : { target_weight: toUser(e.target_weight_kg, u) }),
+      sets: (sets ?? []).filter((x: Db) => x.session_exercise_id === e.id).map((x: Db) => ({
+        set_id: x.id, weight: toUser(x.weight_kg, u), reps: x.reps, ...(x.rpe == null ? {} : { rpe: x.rpe }), ...(x.is_warmup ? { warmup: true } : {}),
+      })),
+    })),
+  })
 }
 
 function mondayMillis(now = new Date()) {
@@ -52,10 +121,16 @@ export function registerTools(server: McpServer, db: Db) {
     ])
     fail(error)
     if (!p) return text('No profile yet. The user needs to sync from the Swoll app.')
+    const saved = new Map((eq ?? []).map((r: Db) => [r.location, r.equipment]))
+    const lb = p.units === 'LB'
     return text({
-      name: p.name, goals: p.goals, days_per_week: p.days_per_week, session_minutes: p.session_minutes,
+      name: p.name, goals: p.goals, experience: p.experience, days_per_week: p.days_per_week, session_minutes: p.session_minutes,
       injuries: p.injuries, units: p.units.toLowerCase(), current_location: p.current_location,
-      body_weight: p.body_weight_kg == null ? null : toUser(p.body_weight_kg, p.units), equipment: eq,
+      body_weight: p.body_weight_kg == null ? null : toUser(p.body_weight_kg, p.units),
+      body_weight_note: 'If the phone has Health Connect weigh-ins, the app uses those instead of this value.',
+      birth_date: p.birth_date, sex: p.sex,
+      [lb ? 'height_inches' : 'height_cm']: p.height_cm == null ? null : round1(lb ? p.height_cm / 2.54 : p.height_cm),
+      equipment: Object.fromEntries(LOCATIONS.map((l) => [l, saved.get(l) ?? DEFAULT_EQUIPMENT[l]])),
     })
   })
 
@@ -76,14 +151,14 @@ export function registerTools(server: McpServer, db: Db) {
         day_id: d.id, name: d.name, focus: d.focus,
         slots: (slots ?? []).filter((s: Db) => s.day_id === d.id).map((s: Db) => ({
           slot_id: s.id, exercise_id: s.exercise_id, name: lib.get(s.exercise_id)?.name ?? s.exercise_id,
-          sets: s.sets, rep_low: s.rep_low, rep_high: s.rep_high,
+          sets: s.sets, rep_low: s.rep_low, rep_high: s.rep_high, notes: s.notes,
         })),
       })),
     })
   })
 
   server.registerTool('list_workouts', {
-    description: 'List finished workouts, newest first, with sets per exercise.',
+    description: 'List finished workouts and classes, newest first, with session_id and sets per exercise. Use get_workout for the ids needed to edit one.',
     inputSchema: z.object({ limit: z.number().int().min(1).max(50).default(10) }), annotations: { readOnlyHint: true },
   }, async ({ limit }) => {
     const u = await units(db)
@@ -93,13 +168,14 @@ export function registerTools(server: McpServer, db: Db) {
     const { data: sets } = await db.from('swoll_set_logs').select('*').in('session_id', ids).is('deleted_at', null).order('completed_at')
     const lib = await library(db)
     return text((sessions ?? []).map((s: Db) => ({
-      date: new Date(s.started_at).toISOString().slice(0, 10), name: s.name, location: s.location,
+      session_id: s.id, date: day(s.started_at), name: s.name, location: s.location,
       minutes: Math.round((s.ended_at - s.started_at) / 60000),
+      ...(s.activity ? { class: s.activity } : {}), ...(s.notes ? { notes: s.notes } : {}),
       exercises: Object.entries(
         (sets ?? []).filter((x: Db) => x.session_id === s.id && !x.is_warmup)
           .reduce((acc: Record<string, string[]>, x: Db) => {
             const name = lib.get(x.exercise_id)?.name ?? x.exercise_id
-            ;(acc[name] ??= []).push(`${toUser(x.weight_kg, u)} x ${x.reps}${x.rpe ? ` @RPE${x.rpe}` : ''}`)
+            ;(acc[name] ??= []).push(setText(x, u))
             return acc
           }, {}),
       ).map(([name, s]) => ({ name, sets: s })),
@@ -204,7 +280,7 @@ export function registerTools(server: McpServer, db: Db) {
     // Validate everything before the first write; there is no transaction across these inserts.
     for (const d of p.days) for (const s of d.slots) if (s.rep_low > s.rep_high) throw new Error(`${s.exercise_id}: rep_low is above rep_high`)
     const lib = await assertExercises(db, p.days.flatMap((d) => d.slots.map((s) => s.exercise_id)))
-    const now = Date.now()
+    const now = await clock(db)
     fail((await db.from('swoll_programs').update({ is_active: false, updated_at: now }).eq('is_active', true)).error)
     const programId = crypto.randomUUID()
     fail((await db.from('swoll_programs').insert({ id: programId, name: p.name, description: p.description, weeks: p.weeks, is_active: true, source: 'COACH', created_at: now, updated_at: now })).error)
@@ -219,23 +295,84 @@ export function registerTools(server: McpServer, db: Db) {
   })
 
   server.registerTool('edit_program_slot', {
-    description: 'Change one slot of the active program (exercise, sets or rep range). Get slot_id from get_program.',
+    description: 'Change one slot of the active program (exercise, sets, rep range or cue). Get slot_id from get_program. Only include what changes.',
     inputSchema: z.object({
       slot_id: z.string(), exercise_id: z.string().optional(), sets: z.number().int().min(1).max(10).optional(),
-      rep_low: z.number().int().min(1).optional(), rep_high: z.number().int().min(1).optional(),
+      rep_low: z.number().int().min(1).optional(), rep_high: z.number().int().min(1).max(100).optional(),
+      notes: z.string().describe('Empty string clears it').optional(),
     }),
-  }, async ({ slot_id, exercise_id, sets, rep_low, rep_high }) => {
-    const { data: slot, error } = await db.from('swoll_program_slots').select('*').eq('id', slot_id).maybeSingle()
-    fail(error)
-    if (!slot) throw new Error(`No slot ${slot_id}`)
-    const patch: Record<string, unknown> = { updated_at: Date.now() }
-    if (exercise_id) { const lib = await assertExercises(db, [exercise_id]); patch.exercise_id = exercise_id; patch.pattern = lib.get(exercise_id).pattern }
-    if (sets) patch.sets = sets
-    if (rep_low) patch.rep_low = rep_low
-    if (rep_high) patch.rep_high = rep_high
+  }, async ({ slot_id, exercise_id, sets, rep_low, rep_high, notes }) => {
+    const slot = await liveRow(db, 'swoll_program_slots', slot_id, 'program slot')
+    const patch: Record<string, unknown> = { updated_at: await clock(db) }
+    if (exercise_id !== undefined) { const lib = await assertExercises(db, [exercise_id]); patch.exercise_id = exercise_id; patch.pattern = lib.get(exercise_id).pattern }
+    if (sets !== undefined) patch.sets = sets
+    if (rep_low !== undefined) patch.rep_low = rep_low
+    if (rep_high !== undefined) patch.rep_high = rep_high
+    if (notes !== undefined) patch.notes = notes
     if ((rep_low ?? slot.rep_low) > (rep_high ?? slot.rep_high)) throw new Error('rep_low is above rep_high')
-    fail((await db.from('swoll_program_slots').update(patch).eq('id', slot_id)).error)
-    return text('Slot updated. It reaches the phone on the next sync.')
+    await updated(db.from('swoll_program_slots').update(patch).eq('id', slot_id).select('id'), `program slot ${slot_id}`)
+    return text(`Slot updated. ${SYNC_NOTE}`)
+  })
+
+  server.registerTool('edit_program', {
+    description: 'Rename the active program, change its description or its length in weeks. Only include what changes.',
+    inputSchema: z.object({ name: z.string().min(1).optional(), description: z.string().optional(), weeks: z.number().int().min(1).max(52).optional() }),
+  }, async (p) => {
+    const patch: Record<string, unknown> = { updated_at: await clock(db) }
+    for (const k of ['name', 'description', 'weeks'] as const) if (p[k] !== undefined) patch[k] = p[k]
+    await updated(db.from('swoll_programs').update(patch).eq('is_active', true).is('deleted_at', null).select('id'), 'active program')
+    return text(`Program updated. ${SYNC_NOTE}`)
+  })
+
+  server.registerTool('edit_program_day', {
+    description: 'Rename a program day or change its focus. Get day_id from get_program.',
+    inputSchema: z.object({ day_id: z.string(), name: z.string().min(1).optional(), focus: z.string().optional() }),
+  }, async ({ day_id, name, focus }) => {
+    const patch: Record<string, unknown> = { updated_at: await clock(db) }
+    if (name !== undefined) patch.name = name
+    if (focus !== undefined) patch.focus = focus
+    await updated(db.from('swoll_program_days').update(patch).eq('id', day_id).is('deleted_at', null).select('id'), `program day ${day_id}`)
+    return text(`Day updated. ${SYNC_NOTE}`)
+  })
+
+  server.registerTool('add_program_slot', {
+    description: 'Add an exercise to a program day. To add or remove whole days, use save_program.',
+    inputSchema: z.object({
+      day_id: z.string(), exercise_id: z.string(), sets: z.number().int().min(1).max(10),
+      rep_low: z.number().int().min(1), rep_high: z.number().int().min(1).max(100), notes: z.string().default(''),
+      position: z.number().int().min(0).describe('0-based place in the day; omit to add it last').optional(),
+    }),
+  }, async (p) => {
+    if (p.rep_low > p.rep_high) throw new Error('rep_low is above rep_high')
+    await liveRow(db, 'swoll_program_days', p.day_id, 'program day')
+    const lib = await assertExercises(db, [p.exercise_id])
+    const { data: slots, error } = await db.from('swoll_program_slots').select('id').eq('day_id', p.day_id).is('deleted_at', null).order('position')
+    fail(error)
+    if ((slots ?? []).length >= 12) throw new Error('A day holds at most 12 exercises')
+    const now = await clock(db)
+    const id = crypto.randomUUID()
+    const ids: string[] = (slots ?? []).map((s: Db) => s.id)
+    ids.splice(Math.min(p.position ?? ids.length, ids.length), 0, id)
+    fail((await db.from('swoll_program_slots').insert({
+      id, day_id: p.day_id, position: ids.indexOf(id), pattern: lib.get(p.exercise_id).pattern, exercise_id: p.exercise_id,
+      sets: p.sets, rep_low: p.rep_low, rep_high: p.rep_high, notes: p.notes, updated_at: now,
+    })).error)
+    for (const [i, sid] of ids.entries()) if (sid !== id) fail((await db.from('swoll_program_slots').update({ position: i, updated_at: now }).eq('id', sid)).error)
+    return text(`Added ${lib.get(p.exercise_id).name} as exercise ${ids.indexOf(id) + 1}. ${SYNC_NOTE}`)
+  })
+
+  server.registerTool('remove_program_slot', {
+    description: 'Remove an exercise from a program day. Get slot_id from get_program. A day keeps at least one exercise.',
+    inputSchema: z.object({ slot_id: z.string() }), annotations: { destructiveHint: true },
+  }, async ({ slot_id }) => {
+    const slot = await liveRow(db, 'swoll_program_slots', slot_id, 'program slot')
+    const { data: rest, error } = await db.from('swoll_program_slots').select('id').eq('day_id', slot.day_id).neq('id', slot_id).is('deleted_at', null).order('position')
+    fail(error)
+    if (!rest?.length) throw new Error("That's the day's only exercise; swap it with edit_program_slot instead")
+    const now = await clock(db)
+    fail((await db.from('swoll_program_slots').update({ deleted_at: now, updated_at: now }).eq('id', slot_id)).error)
+    for (const [i, s] of rest.entries()) fail((await db.from('swoll_program_slots').update({ position: i, updated_at: now }).eq('id', s.id)).error)
+    return text(`Removed. ${SYNC_NOTE}`)
   })
 
   server.registerTool('log_workout', {
@@ -253,17 +390,18 @@ export function registerTools(server: McpServer, db: Db) {
     await assertExercises(db, w.exercises.map((e) => e.exercise_id))
     const u = await units(db)
     const now = Date.now()
+    const stamp = await clock(db)
     const start = w.date ? new Date(`${w.date}T12:00:00Z`).getTime() : now - w.duration_minutes * 60000
     const sessionId = crypto.randomUUID()
-    fail((await db.from('swoll_workout_sessions').insert({ id: sessionId, name: w.name, location: w.location, started_at: start, ended_at: start + w.duration_minutes * 60000, updated_at: now })).error)
+    fail((await db.from('swoll_workout_sessions').insert({ id: sessionId, name: w.name, location: w.location, started_at: start, ended_at: start + w.duration_minutes * 60000, updated_at: stamp })).error)
     let total = 0
     for (const [pos, e] of w.exercises.entries()) {
       const seId = crypto.randomUUID()
       const reps = e.sets.map((s) => s.reps)
-      fail((await db.from('swoll_session_exercises').insert({ id: seId, session_id: sessionId, position: pos, exercise_id: e.exercise_id, target_sets: e.sets.length, rep_low: Math.min(...reps), rep_high: Math.max(...reps), updated_at: now })).error)
+      fail((await db.from('swoll_session_exercises').insert({ id: seId, session_id: sessionId, position: pos, exercise_id: e.exercise_id, target_sets: e.sets.length, rep_low: Math.min(...reps), rep_high: Math.max(...reps), updated_at: stamp })).error)
       fail((await db.from('swoll_set_logs').insert(e.sets.map((s, i) => ({
         id: crypto.randomUUID(), session_id: sessionId, session_exercise_id: seId, exercise_id: e.exercise_id, set_index: i,
-        weight_kg: toKg(s.weight, u), reps: s.reps, rpe: s.rpe ?? null, completed_at: start + i * 60000, updated_at: now,
+        weight_kg: toKg(s.weight, u), reps: s.reps, rpe: s.rpe ?? null, completed_at: start + i * 60000, updated_at: stamp,
       })))).error)
       total += e.sets.length
     }
@@ -271,19 +409,284 @@ export function registerTools(server: McpServer, db: Db) {
   })
 
   server.registerTool('update_profile', {
-    description: "Update the user's goals, schedule, injuries or units. Only include fields that change.",
+    description: "Update the user's profile and equipment. Only include fields that change. Heights and weights are in the user's units (inches or cm, lb or kg) unless units changes in the same call.",
     inputSchema: z.object({
-      goals: z.string().optional(), days_per_week: z.number().int().min(1).max(7).optional(),
-      session_minutes: z.number().int().min(10).max(180).optional(), injuries: z.string().optional(),
-      units: z.enum(['lb', 'kg']).optional(),
+      name: z.string().optional(), goals: z.string().optional(), experience: z.string().optional(),
+      days_per_week: z.number().int().min(1).max(7).optional(), session_minutes: z.number().int().min(10).max(180).optional(),
+      injuries: z.string().optional(), units: z.enum(['lb', 'kg']).optional(),
+      current_location: z.enum(['GYM', 'HOME']).optional(),
+      body_weight: z.number().positive().describe('Only used by the app when Health Connect has no weigh-ins').optional(),
+      birth_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe('YYYY-MM-DD').optional(),
+      sex: z.enum(['MALE', 'FEMALE']).optional(),
+      height: z.number().positive().describe('Inches if the units are lb, centimetres if kg').optional(),
+      home_equipment: z.array(z.enum(EQUIPMENT)).describe('Full list at home').optional(),
+      gym_equipment: z.array(z.enum(EQUIPMENT)).describe('Full list at the gym').optional(),
+      clear: z.array(z.enum(['birth_date', 'sex', 'height', 'body_weight'])).describe('Fields to erase').optional(),
     }),
   }, async (p) => {
-    const patch: Record<string, unknown> = { updated_at: Date.now() }
-    for (const k of ['goals', 'days_per_week', 'session_minutes', 'injuries'] as const) if (p[k] !== undefined) patch[k] = p[k]
-    if (p.units) patch.units = p.units.toUpperCase()
-    const { data, error } = await db.from('swoll_user_profile').update(patch).eq('id', 'profile').select('id')
+    const u = p.units ? p.units.toUpperCase() : await units(db)
+    const lb = u === 'LB'
+    const now = await clock(db)
+    const patch: Record<string, unknown> = { updated_at: now }
+    for (const k of ['name', 'goals', 'experience', 'days_per_week', 'session_minutes', 'injuries', 'current_location', 'sex'] as const) if (p[k] !== undefined) patch[k] = p[k]
+    if (p.units !== undefined) patch.units = u
+    if (p.body_weight !== undefined) {
+      if (!(lb ? p.body_weight >= 50 && p.body_weight <= 700 : p.body_weight >= 20 && p.body_weight <= 320)) throw new Error(`body_weight looks out of range for ${u.toLowerCase()}`)
+      patch.body_weight_kg = toKg(p.body_weight, u)
+    }
+    if (p.height !== undefined) {
+      if (!(lb ? p.height >= 36 && p.height <= 96 : p.height >= 90 && p.height <= 245)) throw new Error(lb ? 'height is in inches (36 to 96)' : 'height is in cm (90 to 245)')
+      patch.height_cm = lb ? p.height * 2.54 : p.height
+    }
+    if (p.birth_date !== undefined) {
+      const d = new Date(`${p.birth_date}T00:00:00Z`)
+      const age = (now - d.getTime()) / (365.25 * 86400000)
+      if (!realDate(p.birth_date) || age < 10 || age > 100) throw new Error('birth_date gives an age outside 10 to 100')
+      patch.birth_date = p.birth_date
+      patch.birth_year = d.getUTCFullYear()
+    }
+    for (const f of p.clear ?? []) {
+      if (f === 'birth_date') { patch.birth_date = null; patch.birth_year = null }
+      if (f === 'sex') patch.sex = null
+      if (f === 'height') patch.height_cm = null
+      if (f === 'body_weight') patch.body_weight_kg = null
+    }
+    await updated(db.from('swoll_user_profile').update(patch).eq('id', 'profile').select('id'), 'profile yet. Sync from the Swoll app first')
+    for (const [loc, list] of [['HOME', p.home_equipment], ['GYM', p.gym_equipment]] as const) {
+      if (list === undefined) continue
+      // The app keys each location's row by the location name.
+      fail((await db.from('swoll_location_equipment').upsert(
+        { id: loc, location: loc, equipment: [...new Set(list)], updated_at: now, deleted_at: null }, { onConflict: 'user_id,id' },
+      )).error)
+    }
+    return text(`Profile updated. ${SYNC_NOTE}`)
+  })
+
+  server.registerTool('get_live_workout', {
+    description: "Read the workout in progress on the phone, if any, with session_id, session_exercise_id and set_id values. The phone sends changes about every 15 seconds while the app is open. Call before changing a live workout.",
+    inputSchema: z.object({}), annotations: { readOnlyHint: true },
+  }, async () => {
+    const { data, error } = await db.from('swoll_workout_sessions').select('id').is('ended_at', null).is('deleted_at', null).order('started_at', { ascending: false }).limit(1)
     fail(error)
-    if (!data?.length) throw new Error('No profile yet. Sync from the Swoll app first.')
-    return text('Profile updated. It reaches the phone on the next sync.')
+    if (!data?.length) return text('No workout in progress, or the phone has not synced it yet.')
+    return workoutDetail(db, data[0].id)
+  })
+
+  server.registerTool('swap_exercise', {
+    description: "Swap an exercise in a workout for another. Sets already logged stay under the original, and the new exercise gets the remaining sets. weight is the new target in the user's units.",
+    inputSchema: z.object({ session_exercise_id: z.string(), exercise_id: z.string(), weight: z.number().min(0).optional() }),
+  }, async (p) => {
+    const e = await liveRow(db, 'swoll_session_exercises', p.session_exercise_id, 'workout exercise')
+    const s = await liveRow(db, 'swoll_workout_sessions', e.session_id, 'workout')
+    const replacement = (await assertExercises(db, [p.exercise_id])).get(p.exercise_id)
+    const { data: done, error } = await db.from('swoll_set_logs').select('id').eq('session_exercise_id', e.id).eq('is_warmup', false).is('deleted_at', null)
+    fail(error)
+    // Matches the app: an unloaded variation uses its own rep range.
+    const unloaded = ['BODYWEIGHT', 'BAND', 'TIMED'].includes(replacement.load_type)
+    const range = unloaded ? { rep_low: replacement.rep_range_low, rep_high: replacement.rep_range_high } : { rep_low: e.rep_low, rep_high: e.rep_high }
+    const target = p.weight === undefined ? null : toKg(p.weight, await units(db))
+    const now = await clock(db)
+    if (!done?.length) {
+      await updated(db.from('swoll_session_exercises').update({ exercise_id: replacement.id, ...range, target_weight_kg: target, updated_at: now }).eq('id', e.id).select('id'), `workout exercise ${e.id}`)
+    } else {
+      const { data: later, error: e2 } = await db.from('swoll_session_exercises').select('id, position').eq('session_id', e.session_id).gt('position', e.position).is('deleted_at', null)
+      fail(e2)
+      for (const x of later ?? []) fail((await db.from('swoll_session_exercises').update({ position: x.position + 1, updated_at: now }).eq('id', x.id)).error)
+      fail((await db.from('swoll_session_exercises').update({ target_sets: done.length, updated_at: now }).eq('id', e.id)).error)
+      fail((await db.from('swoll_session_exercises').insert({
+        id: crypto.randomUUID(), session_id: e.session_id, position: e.position + 1, slot_id: e.slot_id, exercise_id: replacement.id,
+        target_sets: Math.max(1, e.target_sets - done.length), ...range, target_weight_kg: target, updated_at: now,
+      })).error)
+    }
+    return text(`Swapped to ${replacement.name}. ${s.ended_at == null ? LIVE_NOTE : SYNC_NOTE}`)
+  })
+
+  server.registerTool('get_workout', {
+    description: 'Read one workout with session_exercise_id and set_id values, in the user\'s units. Call before editing a past workout.',
+    inputSchema: z.object({ session_id: z.string() }), annotations: { readOnlyHint: true },
+  }, async ({ session_id }) => {
+    return workoutDetail(db, session_id)
+  })
+
+  server.registerTool('edit_workout', {
+    description: "Change a workout's name, notes or location, or a finished workout's date, start time or duration. Its sets move with it. Only include what changes.",
+    inputSchema: z.object({
+      session_id: z.string(), name: z.string().min(1).optional(), notes: z.string().optional(), location: z.enum(LOCATIONS).optional(),
+      date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe('YYYY-MM-DD; keeps the time of day').optional(),
+      start_time: z.string().describe('ISO 8601 with offset, e.g. 2026-12-08T18:30:00-05:00; overrides date').optional(),
+      duration_minutes: z.number().int().min(1).max(600).optional(),
+    }),
+  }, async (p) => {
+    const s = await liveRow(db, 'swoll_workout_sessions', p.session_id, 'workout')
+    if (s.ended_at == null) {
+      if (p.date !== undefined || p.start_time !== undefined || p.duration_minutes !== undefined) throw new Error('Date, start time and duration can only change once the workout is finished.')
+      const patch: Record<string, unknown> = { updated_at: await clock(db) }
+      for (const k of ['name', 'notes', 'location'] as const) if (p[k] !== undefined) patch[k] = p[k]
+      await updated(db.from('swoll_workout_sessions').update(patch).eq('id', s.id).select('id'), `workout ${s.id}`)
+      return text(`Workout updated. ${LIVE_NOTE}`)
+    }
+    const oldMinutes = (s.ended_at - s.started_at) / 60000
+    let start = s.started_at
+    if (p.start_time !== undefined) {
+      start = Date.parse(p.start_time)
+      if (isNaN(start)) throw new Error('start_time must be ISO 8601, e.g. 2026-12-08T18:30:00-05:00')
+    } else if (p.date !== undefined) {
+      if (!realDate(p.date)) throw new Error('date must be a real YYYY-MM-DD date')
+      start = s.started_at + (Date.parse(`${p.date}T00:00:00Z`) - Date.parse(`${day(s.started_at)}T00:00:00Z`))
+    }
+    const minutes = p.duration_minutes ?? oldMinutes
+    const end = start + minutes * 60000
+    if (end > Date.now() + 60000) throw new Error("A finished workout can't end in the future")
+    const now = await clock(db)
+    const patch: Record<string, unknown> = { updated_at: now, started_at: start, ended_at: end }
+    for (const k of ['name', 'notes', 'location'] as const) if (p[k] !== undefined) patch[k] = p[k]
+    // Calorie estimates are linear in duration, so scale the phone's estimate rather than recompute it here.
+    const scale = minutes / oldMinutes
+    if (s.active_kcal != null) patch.active_kcal = s.active_kcal * scale
+    if (s.total_kcal != null) patch.total_kcal = s.total_kcal * scale
+    await updated(db.from('swoll_workout_sessions').update(patch).eq('id', s.id).select('id'), `workout ${s.id}`)
+    const { data: sets, error } = await db.from('swoll_set_logs').select('id, completed_at').eq('session_id', s.id).is('deleted_at', null)
+    fail(error)
+    for (const x of sets ?? []) {
+      const t = Math.min(Math.max(x.completed_at - s.started_at + start, start), end)
+      if (t !== x.completed_at) fail((await db.from('swoll_set_logs').update({ completed_at: t, updated_at: now }).eq('id', x.id)).error)
+    }
+    const timing = start !== s.started_at || end !== s.ended_at
+    return text(`Workout updated. ${SYNC_NOTE}` + (timing && s.health_connect_record_id ? ' Its Health Connect entry keeps the old times; the user can fix it with Coach in the app.' : ''))
+  })
+
+  server.registerTool('delete_workout', {
+    description: 'Delete a finished workout or class from history and progress. Confirm with the user first. Get session_id from list_workouts.',
+    inputSchema: z.object({ session_id: z.string() }), annotations: { destructiveHint: true },
+  }, async ({ session_id }) => {
+    const s = await liveRow(db, 'swoll_workout_sessions', session_id, 'workout')
+    if (s.ended_at == null) throw new Error('That workout is still in progress on the phone; abandon it there.')
+    const now = await clock(db)
+    const gone = { deleted_at: now, updated_at: now }
+    fail((await db.from('swoll_set_logs').update(gone).eq('session_id', s.id).is('deleted_at', null)).error)
+    fail((await db.from('swoll_session_exercises').update(gone).eq('session_id', s.id).is('deleted_at', null)).error)
+    await updated(db.from('swoll_workout_sessions').update(gone).eq('id', s.id).select('id'), `workout ${s.id}`)
+    return text(`Deleted "${s.name}" from ${day(s.started_at)}. ${SYNC_NOTE}` + (s.health_connect_record_id ? ' Its Health Connect entry stays; delete it there, or delete the workout with Coach in the app instead.' : ''))
+  })
+
+  server.registerTool('add_workout_exercise', {
+    description: 'Add an exercise to the workout in progress or a finished one. Then log its sets with log_set.',
+    inputSchema: z.object({
+      session_id: z.string(), exercise_id: z.string(), sets: z.number().int().min(1).max(10),
+      rep_low: z.number().int().min(1), rep_high: z.number().int().min(1).max(100),
+      weight: z.number().min(0).describe("Target weight in the user's units").optional(),
+    }),
+  }, async (p) => {
+    if (p.rep_low > p.rep_high) throw new Error('rep_low is above rep_high')
+    const s = await liveRow(db, 'swoll_workout_sessions', p.session_id, 'workout')
+    const lib = await assertExercises(db, [p.exercise_id])
+    const { data: entries, error } = await db.from('swoll_session_exercises').select('position').eq('session_id', s.id).is('deleted_at', null)
+    fail(error)
+    const id = crypto.randomUUID()
+    fail((await db.from('swoll_session_exercises').insert({
+      id, session_id: s.id, position: Math.max(-1, ...(entries ?? []).map((e: Db) => e.position)) + 1, exercise_id: p.exercise_id,
+      target_sets: p.sets, rep_low: p.rep_low, rep_high: p.rep_high,
+      target_weight_kg: p.weight === undefined ? null : toKg(p.weight, await units(db)), updated_at: await clock(db),
+    })).error)
+    return text(`Added ${lib.get(p.exercise_id).name} (session_exercise_id ${id}). ${SYNC_NOTE}`)
+  })
+
+  server.registerTool('edit_workout_exercise', {
+    description: "Change an exercise's target sets, rep range or target weight in the workout in progress or a finished one. Only include what changes.",
+    inputSchema: z.object({
+      session_exercise_id: z.string(), sets: z.number().int().min(0).max(10).optional(),
+      rep_low: z.number().int().min(1).optional(), rep_high: z.number().int().min(1).max(100).optional(),
+      weight: z.number().min(0).describe("Target weight in the user's units").optional(),
+    }),
+  }, async (p) => {
+    const e = await liveRow(db, 'swoll_session_exercises', p.session_exercise_id, 'workout exercise')
+    if ((p.rep_low ?? e.rep_low) > (p.rep_high ?? e.rep_high)) throw new Error('rep_low is above rep_high')
+    const patch: Record<string, unknown> = { updated_at: await clock(db) }
+    if (p.sets !== undefined) patch.target_sets = p.sets
+    if (p.rep_low !== undefined) patch.rep_low = p.rep_low
+    if (p.rep_high !== undefined) patch.rep_high = p.rep_high
+    if (p.weight !== undefined) patch.target_weight_kg = toKg(p.weight, await units(db))
+    await updated(db.from('swoll_session_exercises').update(patch).eq('id', e.id).select('id'), `workout exercise ${e.id}`)
+    return text(`Exercise updated. ${SYNC_NOTE}`)
+  })
+
+  server.registerTool('remove_workout_exercise', {
+    description: 'Remove an exercise and all its logged sets from a workout. Confirm with the user first.',
+    inputSchema: z.object({ session_exercise_id: z.string() }), annotations: { destructiveHint: true },
+  }, async ({ session_exercise_id }) => {
+    const e = await liveRow(db, 'swoll_session_exercises', session_exercise_id, 'workout exercise')
+    const now = await clock(db)
+    fail((await db.from('swoll_set_logs').update({ deleted_at: now, updated_at: now }).eq('session_exercise_id', e.id).is('deleted_at', null)).error)
+    await updated(db.from('swoll_session_exercises').update({ deleted_at: now, updated_at: now }).eq('id', e.id).select('id'), `workout exercise ${e.id}`)
+    return text(`Removed. ${SYNC_NOTE}`)
+  })
+
+  server.registerTool('log_set', {
+    description: "Log a set in the workout in progress, or add a missed set to a finished one. Weight is in the user's units (0 for bodyweight). Get session_exercise_id from get_live_workout or get_workout.",
+    inputSchema: z.object({
+      session_exercise_id: z.string(), weight: z.number().min(0), reps: z.number().int().min(0).max(500),
+      rpe: z.number().int().min(1).max(10).optional(), warmup: z.boolean().default(false),
+    }),
+  }, async (p) => {
+    const e = await liveRow(db, 'swoll_session_exercises', p.session_exercise_id, 'workout exercise')
+    const s = await liveRow(db, 'swoll_workout_sessions', e.session_id, 'workout')
+    const { data: sets, error } = await db.from('swoll_set_logs').select('session_exercise_id, is_warmup, completed_at').eq('session_id', s.id).is('deleted_at', null)
+    fail(error)
+    // History, PRs and weekly volume key on completed_at, so the set goes inside the workout.
+    const last = Math.max(s.started_at, ...(sets ?? []).map((x: Db) => x.completed_at))
+    const now = Date.now()
+    const stamp = await clock(db)
+    fail((await db.from('swoll_set_logs').insert({
+      id: crypto.randomUUID(), session_id: s.id, session_exercise_id: e.id, exercise_id: e.exercise_id,
+      set_index: (sets ?? []).filter((x: Db) => x.session_exercise_id === e.id && x.is_warmup === p.warmup).length,
+      weight_kg: toKg(p.weight, await units(db)), reps: p.reps, rpe: p.rpe ?? null, is_warmup: p.warmup,
+      completed_at: s.ended_at == null ? now : Math.min(last + 60000, s.ended_at), updated_at: stamp,
+    })).error)
+    return text(`Set logged. ${s.ended_at == null ? LIVE_NOTE : SYNC_NOTE}`)
+  })
+
+  server.registerTool('edit_set', {
+    description: "Correct a logged set. Weight is in the user's units. Get set_id from get_workout. Only include what changes.",
+    inputSchema: z.object({
+      set_id: z.string(), weight: z.number().min(0).max(2000).optional(), reps: z.number().int().min(0).max(500).optional(),
+      rpe: z.number().int().min(1).max(10).nullable().describe('null clears it').optional(), warmup: z.boolean().optional(),
+    }),
+  }, async (p) => {
+    const patch: Record<string, unknown> = { updated_at: await clock(db) }
+    if (p.weight !== undefined) patch.weight_kg = toKg(p.weight, await units(db))
+    if (p.reps !== undefined) patch.reps = p.reps
+    if (p.rpe !== undefined) patch.rpe = p.rpe
+    if (p.warmup !== undefined) patch.is_warmup = p.warmup
+    await updated(db.from('swoll_set_logs').update(patch).eq('id', p.set_id).is('deleted_at', null).select('id'), `set ${p.set_id}`)
+    return text(`Set updated. ${SYNC_NOTE}`)
+  })
+
+  server.registerTool('delete_set', {
+    description: 'Delete one logged set. Get set_id from get_workout.',
+    inputSchema: z.object({ set_id: z.string() }), annotations: { destructiveHint: true },
+  }, async ({ set_id }) => {
+    const now = await clock(db)
+    await updated(db.from('swoll_set_logs').update({ deleted_at: now, updated_at: now }).eq('id', set_id).is('deleted_at', null).select('id'), `set ${set_id}`)
+    return text(`Set deleted. ${SYNC_NOTE}`)
+  })
+
+  server.registerTool('log_activity', {
+    description: 'Log a class or cardio session the user already did (yoga, cycling, pilates and so on). It counts toward their streak.',
+    inputSchema: z.object({
+      type: z.enum(ACTIVITIES), minutes: z.number().int().min(5).max(600),
+      date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe('YYYY-MM-DD; defaults to today').optional(),
+    }),
+  }, async (p) => {
+    const { data: prof } = await db.from('swoll_user_profile').select('current_location').eq('id', 'profile').maybeSingle()
+    const now = Date.now()
+    const stamp = await clock(db)
+    if (p.date !== undefined && !realDate(p.date)) throw new Error('date must be a real YYYY-MM-DD date')
+    const end = p.date ? Math.min(Date.parse(`${p.date}T12:00:00Z`) + p.minutes * 60000, now) : now
+    const label = ACTIVITY_LABELS[p.type]
+    fail((await db.from('swoll_workout_sessions').insert({
+      id: crypto.randomUUID(), name: label, location: prof?.current_location ?? 'GYM', activity: p.type,
+      started_at: end - p.minutes * 60000, ended_at: end, updated_at: stamp,
+    })).error)
+    return text(`Logged ${label}, ${p.minutes} min. ${SYNC_NOTE} Calories and Health Connect are only filled in when it's logged in the app.`)
   })
 }

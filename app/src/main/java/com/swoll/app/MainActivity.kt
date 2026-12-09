@@ -44,6 +44,11 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import kotlinx.coroutines.launch
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import com.swoll.app.coach.CoachRepository
 import com.swoll.app.ui.coach.CoachChat
 import com.swoll.app.ui.coach.WORKOUT_PROMPTS
@@ -104,6 +109,20 @@ fun SwollNav() {
             }
         }
         onDispose { app.container.coach.actions.navigate = {} }
+    }
+    // While the app is on screen, pick up changes made from Claude or Gemini through the MCP server: often during a
+    // workout, so edits to it land between sets, and occasionally otherwise. The first pass runs on every resume.
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            val activeId = app.container.db.sessions().observeActive().map { it?.id }.distinctUntilChanged()
+            while (true) {
+                app.container.sync.syncIfSignedIn()
+                val wait = if (app.container.workouts.active() != null) LIVE_SYNC_MS else IDLE_SYNC_MS
+                // A workout starting or ending syncs at once, so it shows up for MCP clients without waiting out the idle delay.
+                kotlinx.coroutines.withTimeoutOrNull(wait) { activeId.drop(1).first() }
+            }
+        }
     }
     var updatePrompt by remember { mutableStateOf<com.swoll.app.update.Release?>(null) }
     LaunchedEffect(Unit) {
@@ -220,3 +239,6 @@ fun SwollNav() {
         }
     }
 }
+
+private const val LIVE_SYNC_MS = 15_000L
+private const val IDLE_SYNC_MS = 60_000L

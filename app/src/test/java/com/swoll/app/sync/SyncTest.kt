@@ -132,6 +132,40 @@ class SyncRepositoryTest {
         assertEquals("false", (remote.tables.getValue("swoll_programs").getValue("starter")["is_active"] as JsonPrimitive).content)
     }
 
+    private suspend fun remoteEdit(remote: MemoryRemote, id: String, reps: Int, stamp: Long) {
+        val row = remote.tables.getValue("swoll_set_logs").getValue(id)
+        remote.upsert("swoll_set_logs", listOf(JsonObject(row + mapOf("reps" to JsonPrimitive(reps), "updated_at" to JsonPrimitive(stamp)))))
+    }
+
+    /**
+     * The phone's clock can run ahead of the server's, and its own rows move the pull cursor. The MCP server
+     * stamps each write just above the newest stamp it can see, so a mid-workout edit still arrives.
+     */
+    @Test fun mcpEditStampedAboveNewestArrivesDespitePhoneClockAhead() = runTest {
+        val dao = MemoryDao().apply { sets["a"] = set("a", 10, 1_000) }
+        val remote = MemoryRemote()
+        val repo = SyncRepository(dao, remote)
+        val (_, push1, pull1) = repo.sync(0, 0)
+        val (_, push2, pull2) = repo.sync(push1, pull1)
+        assertEquals(1_000L, pull2)
+        remoteEdit(remote, "a", 12, 1_001)
+        repo.sync(push2, pull2)
+        assertEquals(12, dao.sets.getValue("a").reps)
+    }
+
+    @Test fun secondMcpEditIsNotUndoneByEchoingTheFirst() = runTest {
+        val dao = MemoryDao().apply { sets["a"] = set("a", 10, 100) }
+        val remote = MemoryRemote()
+        val repo = SyncRepository(dao, remote)
+        var marks = repo.sync(0, 0).let { it.second to it.third }
+        remoteEdit(remote, "a", 12, 200)
+        marks = repo.sync(marks.first, marks.second).let { it.second to it.third }
+        remoteEdit(remote, "a", 14, 300)
+        repo.sync(marks.first, marks.second)
+        assertEquals(14, dao.sets.getValue("a").reps)
+        assertEquals("14", (remote.tables.getValue("swoll_set_logs").getValue("a")["reps"] as JsonPrimitive).content)
+    }
+
     @Test fun neverUploadsApiKeyOrChat() {
         val tables = SyncRepository(MemoryDao(), MemoryRemote()).tableNames
         assertFalse(tables.any { "chat" in it || "key" in it || "exercises" == it.removePrefix("swoll_") })

@@ -61,9 +61,9 @@ class AppActions(private val c: AppContainer) {
         }
     }
 
-    suspend fun todayPlan(location: Location?): JsonElement {
+    suspend fun todayPlan(location: Location?, dayId: String? = null): JsonElement {
         val loc = location ?: c.profile.get().currentLocation
-        val plan = c.workouts.plan(loc)
+        val plan = c.workouts.plan(loc, checkDay(dayId))
         return buildJsonObject {
             put("location", loc.name)
             put("day", plan.day?.day?.name ?: "none")
@@ -187,7 +187,7 @@ class AppActions(private val c: AppContainer) {
     suspend fun liveWorkout(): JsonElement {
         val live = c.workouts.live() ?: return JsonPrimitive("No workout in progress")
         return buildJsonObject {
-            put("name", live.session.name); put("location", live.session.location.name)
+            put("session_id", live.session.id); put("name", live.session.name); put("location", live.session.location.name)
             put("minutes_elapsed", ((System.currentTimeMillis() - live.session.startedAt) / 60_000).toInt())
             put("readiness", live.session.readiness.name)
             putJsonArray("exercises") {
@@ -218,23 +218,31 @@ class AppActions(private val c: AppContainer) {
         dob?.let { require(java.time.Period.between(it, java.time.LocalDate.now()).years in 10..100) { "birth_date gives an age outside 10 to 100" } }
         args.height?.let { require(if (lb) it in 36.0..96.0 else it in 90.0..245.0) { if (lb) "height is in inches (36 to 96), e.g. 70 for 5'10\"" else "height is in cm (90 to 245)" } }
         args.bodyWeight?.let { require(if (lb) it in 50.0..700.0 else it in 20.0..320.0) { "body_weight looks out of range for ${if (lb) "lb" else "kg"}" } }
+        val clear = args.clear.orEmpty()
+        val unknown = clear - setOf("birth_date", "sex", "height", "body_weight")
+        require(unknown.isEmpty()) { "clear accepts birth_date, sex, height and body_weight, not ${unknown.joinToString()}" }
+        require(args.currentLocation != Location.BODYWEIGHT) { "current_location is GYM or HOME; start_workout with BODYWEIGHT for a one-off" }
         val p = c.profile.update { p ->
             p.copy(
-                name = args.name ?: p.name, goals = args.goals ?: p.goals,
+                name = args.name ?: p.name, goals = args.goals ?: p.goals, experience = args.experience ?: p.experience,
+                currentLocation = args.currentLocation ?: p.currentLocation,
                 daysPerWeek = args.daysPerWeek?.coerceIn(1, 7) ?: p.daysPerWeek,
                 sessionMinutes = args.sessionMinutes?.coerceIn(10, 180) ?: p.sessionMinutes,
                 injuries = args.injuries ?: p.injuries, units = args.units ?: p.units,
-                bodyWeightKg = args.bodyWeight?.let { unitToKg(it, args.units ?: p.units) } ?: p.bodyWeightKg,
-                birthDate = dob?.toString() ?: p.birthDate,
-                birthYear = dob?.year ?: p.birthYear,
-                sex = args.sex ?: p.sex,
-                heightCm = args.height?.let { if ((args.units ?: p.units) == Units.LB) it * 2.54 else it } ?: p.heightCm,
+                bodyWeightKg = if ("body_weight" in clear) null else args.bodyWeight?.let { unitToKg(it, args.units ?: p.units) } ?: p.bodyWeightKg,
+                birthDate = if ("birth_date" in clear) null else dob?.toString() ?: p.birthDate,
+                birthYear = if ("birth_date" in clear) null else dob?.year ?: p.birthYear,
+                sex = if ("sex" in clear) null else args.sex ?: p.sex,
+                heightCm = if ("height" in clear) null else args.height?.let { if ((args.units ?: p.units) == Units.LB) it * 2.54 else it } ?: p.heightCm,
                 onboarded = args.markOnboarded ?: p.onboarded,
             )
         }
         args.homeEquipment?.let { c.profile.setEquipment(Location.HOME, it) }
         args.gymEquipment?.let { c.profile.setEquipment(Location.GYM, it) }
-        return JsonPrimitive("Saved profile for ${p.name.ifBlank { "you" }}.")
+        // Health Connect's latest weigh-in wins over the profile value wherever the app shows or uses weight.
+        val overridden = args.bodyWeight != null && c.health.latestWeightKg() != null
+        return JsonPrimitive("Saved profile for ${p.name.ifBlank { "you" }}." +
+            if (overridden) " Health Connect has a newer weigh-in, so the app keeps using that weight; log new weights in Health Connect." else "")
     }
 
     suspend fun saveProgram(spec: ProgramSpec): JsonElement {
@@ -255,9 +263,29 @@ class AppActions(private val c: AppContainer) {
         }
     }
 
-    suspend fun editProgramSlot(slotId: String, exerciseId: String?, sets: Int?, repLow: Int?, repHigh: Int?): JsonElement {
-        val s = c.programs.editSlot(slotId, exerciseId, sets, repLow, repHigh)
+    suspend fun editProgramSlot(slotId: String, exerciseId: String?, sets: Int?, repLow: Int?, repHigh: Int?, notes: String? = null): JsonElement {
+        val s = c.programs.editSlot(slotId, exerciseId, sets, repLow, repHigh, notes)
         return JsonPrimitive("Slot now ${exercise(s.exerciseId).name} ${s.sets} x ${s.repLow}-${s.repHigh}.")
+    }
+
+    suspend fun editProgram(name: String?, description: String?, weeks: Int?): JsonElement {
+        val p = c.programs.editProgram(name, description, weeks)
+        return JsonPrimitive("Program is now \"${p.name}\", ${p.weeks} weeks.")
+    }
+
+    suspend fun editProgramDay(dayId: String, name: String?, focus: String?): JsonElement {
+        val d = c.programs.editDay(dayId, name, focus)
+        return JsonPrimitive("Day renamed to \"${d.name}\"" + (d.focus.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: "") + ".")
+    }
+
+    suspend fun addProgramSlot(dayId: String, exerciseId: String, sets: Int, repLow: Int, repHigh: Int, notes: String, position: Int?): JsonElement {
+        val s = c.programs.addSlot(dayId, exerciseId, sets, repLow, repHigh, notes, position)
+        return JsonPrimitive("Added ${exercise(s.exerciseId).name} ${s.sets} x ${s.repLow}-${s.repHigh} as exercise ${s.position + 1}.")
+    }
+
+    suspend fun removeProgramSlot(slotId: String): JsonElement {
+        val s = c.programs.removeSlot(slotId)
+        return JsonPrimitive("Removed ${exercise(s.exerciseId).name} from the program.")
     }
 
     suspend fun setLocation(location: Location): JsonElement {
@@ -265,11 +293,19 @@ class AppActions(private val c: AppContainer) {
         return todayPlan(location)
     }
 
-    suspend fun startWorkout(location: Location?): JsonElement {
+    /** [energy] and [soreness] are the Today check-in (1 to 5); together they can trim the session like the check-in does. */
+    suspend fun startWorkout(location: Location?, dayId: String? = null, energy: Int? = null, soreness: Int? = null): JsonElement {
         val loc = location ?: c.profile.get().currentLocation
+        val day = checkDay(dayId)
+        require((energy == null) == (soreness == null)) { "Give both energy and soreness, or neither" }
+        require(energy == null || (energy in 1..5 && soreness!! in 1..5)) { "energy and soreness are 1 to 5" }
+        val scale = if (energy == null || soreness == null) com.swoll.app.domain.ReadinessScale.NORMAL else {
+            val b = c.health.baseline()
+            com.swoll.app.domain.ReadinessEngine.assess(c.health.today(), b.restingHr, b.hrv, energy, soreness).scale
+        }
         // A no-equipment workout is a one-off; the saved location stays Gym or Home for the Today screen.
         if (location != null && location != Location.BODYWEIGHT) c.profile.setLocation(location)
-        c.workouts.start(loc, com.swoll.app.domain.ReadinessScale.NORMAL, null, null)
+        c.workouts.start(loc, scale, energy, soreness, day)
         navigate("workout")
         return liveWorkout()
     }
@@ -310,6 +346,94 @@ class AppActions(private val c: AppContainer) {
             putJsonArray("prs") { r.summary.prs.forEach { add("${it.exerciseName} ${it.kind.name.lowercase()} PR") } }
             put("saved_to_health_connect", r.savedToHealthConnect)
         }
+    }
+
+    /** One workout, live or finished, with the ids every workout edit needs. */
+    suspend fun workout(sessionId: String): JsonElement {
+        val s = c.db.sessions().byId(sessionId)?.takeIf { it.deletedAt == null } ?: error("No workout $sessionId. Use list_workouts.")
+        val sets = c.db.sets().forSession(s.id)
+        val lib = c.workouts.library()
+        return buildJsonObject {
+            put("session_id", s.id); put("name", s.name); put("date", workoutDate(s.startedAt))
+            put("start_time", java.time.Instant.ofEpochMilli(s.startedAt).atZone(java.time.ZoneId.systemDefault()).toLocalTime().withNano(0).toString())
+            s.endedAt?.let { put("minutes", ((it - s.startedAt) / 60_000).toInt()) } ?: put("in_progress", true)
+            put("location", s.location.name); put("notes", s.notes)
+            s.activity?.let { put("class", it.name) }
+            putJsonArray("exercises") {
+                c.db.sessions().exercises(s.id).forEach { e ->
+                    add(buildJsonObject {
+                        put("session_exercise_id", e.id); put("exercise_id", e.exerciseId); put("name", lib[e.exerciseId]?.name ?: e.exerciseId)
+                        put("target_sets", e.targetSets); put("reps", "${e.repLow}-${e.repHigh}")
+                        e.targetWeightKg?.let { put("target_weight", w(it)) }
+                        putJsonArray("sets") {
+                            sets.filter { it.sessionExerciseId == e.id }.forEach { st ->
+                                add(buildJsonObject {
+                                    put("set_id", st.id); put("weight", w(st.weightKg)); put("reps", st.reps)
+                                    st.rpe?.let { put("rpe", it) }
+                                    if (st.isWarmup) put("warmup", true)
+                                })
+                            }
+                        }
+                    })
+                }
+            }
+        }
+    }
+
+    /** [date] is YYYY-MM-DD and [startTime] HH:MM, both local; either alone keeps the other. */
+    suspend fun editWorkout(sessionId: String, name: String?, date: String?, startTime: String?, minutes: Int?, notes: String?, location: Location?): JsonElement {
+        val s = c.db.sessions().byId(sessionId)?.takeIf { it.deletedAt == null } ?: error("No workout $sessionId. Use list_workouts.")
+        val start = if (date == null && startTime == null) null else {
+            val zone = java.time.ZoneId.systemDefault()
+            val current = java.time.Instant.ofEpochMilli(s.startedAt).atZone(zone)
+            val d = date?.let { requireNotNull(runCatching { java.time.LocalDate.parse(it) }.getOrNull()) { "date must be YYYY-MM-DD" } } ?: current.toLocalDate()
+            val t = startTime?.let { requireNotNull(runCatching { java.time.LocalTime.parse(it) }.getOrNull()) { "start_time must be HH:MM" } } ?: current.toLocalTime()
+            d.atTime(t).atZone(zone).toInstant().toEpochMilli()
+        }
+        val r = c.workouts.editSession(sessionId, name, start, minutes, notes, location)
+        val hc = when (r.healthConnect) {
+            true -> " Health Connect updated."
+            false -> " Health Connect couldn't be updated; fix it there by hand."
+            null -> ""
+        }
+        val e = r.session
+        return JsonPrimitive("Saved \"${e.name}\" on ${workoutDate(e.startedAt)}" + (e.endedAt?.let { ", ${((it - e.startedAt) / 60_000).toInt()} min" } ?: "") + ".$hc")
+    }
+
+    suspend fun addWorkoutExercise(sessionId: String, exerciseId: String, sets: Int, repLow: Int, repHigh: Int, weight: Double?): JsonElement {
+        val e = c.workouts.addSessionExercise(sessionId, exerciseId, sets, repLow, repHigh, weight?.let { unitToKg(it, units()) })
+        return JsonPrimitive("Added ${exercise(e.exerciseId).name} (session_exercise_id ${e.id}). Log its sets with log_set.")
+    }
+
+    suspend fun editWorkoutExercise(sessionExerciseId: String, sets: Int?, repLow: Int?, repHigh: Int?, weight: Double?): JsonElement {
+        val e = c.workouts.editSessionExercise(sessionExerciseId, sets, repLow, repHigh, weight?.let { unitToKg(it, units()) })
+        return JsonPrimitive("${exercise(e.exerciseId).name} now ${e.targetSets} x ${e.repLow}-${e.repHigh}" +
+            (e.targetWeightKg?.let { " at ${w(it)} ${units().name.lowercase()}" } ?: "") + ".")
+    }
+
+    suspend fun removeWorkoutExercise(sessionExerciseId: String): JsonElement {
+        val e = c.workouts.removeSessionExercise(sessionExerciseId)
+        return JsonPrimitive("Removed ${exercise(e.exerciseId).name} and its sets from the workout.")
+    }
+
+    /** Confirm-card text for removing an exercise from a workout, read from the database. */
+    suspend fun describeWorkoutExercise(sessionExerciseId: String?): String? {
+        val e = sessionExerciseId?.let { c.db.sessions().sessionExercise(it) }?.takeIf { it.deletedAt == null } ?: return null
+        val s = c.db.sessions().byId(e.sessionId) ?: return null
+        val n = c.db.sets().forSession(s.id).count { it.sessionExerciseId == e.id }
+        return "${exercise(e.exerciseId).name} and its $n logged set${if (n == 1) "" else "s"} from \"${s.name}\" (${workoutDate(s.startedAt)})"
+    }
+
+    suspend fun deleteSet(setId: String): JsonElement {
+        val s = c.db.sets().byId(setId)?.takeIf { it.deletedAt == null } ?: error("No set $setId")
+        c.workouts.deleteSet(setId)
+        return JsonPrimitive("Deleted the ${w(s.weightKg)} x ${s.reps} set.")
+    }
+
+    suspend fun markWarmupDone(): JsonElement {
+        c.workouts.active() ?: return JsonPrimitive("No workout in progress.")
+        c.workouts.markWarmupDone()
+        return JsonPrimitive("Warm-up marked done.")
     }
 
     suspend fun listWorkouts(limit: Int): JsonElement = buildJsonArray {
@@ -373,6 +497,13 @@ class AppActions(private val c: AppContainer) {
         return JsonPrimitive("Opened $screen.")
     }
 
+    private suspend fun checkDay(dayId: String?): String? {
+        dayId ?: return null
+        val days = c.programs.active()?.days.orEmpty()
+        require(days.any { it.day.id == dayId }) { "No day $dayId in the active program. Use get_program." }
+        return dayId
+    }
+
     private suspend fun exercise(id: String) = requireNotNull(c.workouts.library()[id]) { "Unknown exercise_id \"$id\". Use search_exercises to find valid ids." }
 }
 
@@ -392,6 +523,10 @@ data class ProfileUpdate(
     val homeEquipment: Set<Equipment>? = null,
     val gymEquipment: Set<Equipment>? = null,
     val markOnboarded: Boolean? = null,
+    val experience: String? = null,
+    val currentLocation: Location? = null,
+    /** Field names to erase: birth_date, sex, height, body_weight. */
+    val clear: Set<String>? = null,
 )
 
 internal fun JsonObject.str(k: String): String? = (this[k] as? JsonPrimitive)?.takeIf { it.isString }?.content

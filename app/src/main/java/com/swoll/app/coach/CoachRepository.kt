@@ -64,7 +64,7 @@ class CoachRepository(private val c: AppContainer) {
         }
         c.workouts.live()?.let { live ->
             val cur = live.current
-            appendLine("workout_in_progress: ${live.session.name}, readiness ${live.session.readiness.name}, " +
+            appendLine("workout_in_progress: ${live.session.name} (session_id ${live.session.id}), readiness ${live.session.readiness.name}, " +
                 "${(System.currentTimeMillis() - live.session.startedAt) / 60_000} min elapsed")
             if (cur != null) {
                 val weight = cur.entry.targetWeightKg?.takeIf { Loading.isLoaded(cur.exercise.loadType) && it > 0 }?.let { " @ ${Loading.display(it, p.units)}" } ?: ""

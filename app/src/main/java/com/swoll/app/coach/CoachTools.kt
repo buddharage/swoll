@@ -63,7 +63,10 @@ class CoachTools(private val a: AppActions) : ToolRegistry {
         CoachTool("get_profile", "Read the user's profile: goals, schedule, injuries, units, body weight and the equipment available at each location. Call this before giving personalised advice if you haven't this conversation.",
             Schema.obj(emptyMap())) { a.profile() },
         CoachTool("get_today_plan", "Read the next program day as it would run at a location, after automatic equipment substitutions and progression. Call when the user asks what's on today or before starting a workout.",
-            Schema.obj(mapOf("location" to Schema.enumOf("Location; omit for the current one.", locations)))) { a.todayPlan(it.loc("location")) },
+            Schema.obj(mapOf(
+                "location" to Schema.enumOf("Location; omit for the current one.", locations),
+                "day_id" to Schema.str("A program day from get_program, to run a different day than the next one."),
+            ))) { a.todayPlan(it.loc("location"), it.str("day_id")) },
         CoachTool("get_program", "Read the whole active program with day_id and slot_id values. Call before editing the program.",
             Schema.obj(emptyMap())) { a.program() },
         CoachTool("get_exercise_history", "Read recent working sets for one exercise, newest session first. Weights are in the user's units.",
@@ -111,6 +114,9 @@ class CoachTools(private val a: AppActions) : ToolRegistry {
                 "home_equipment" to Schema.arr("Full list of equipment at home.", Schema.enumOf("Equipment", equipment)),
                 "gym_equipment" to Schema.arr("Full list of equipment at the gym.", Schema.enumOf("Equipment", equipment)),
                 "mark_onboarded" to Schema.bool("True once onboarding is complete."),
+                "experience" to Schema.str("Training experience in the user's words, e.g. 'Complete beginner' or 'lifted in college'."),
+                "current_location" to Schema.enumOf("Where they usually train now.", listOf("GYM", "HOME")),
+                "clear" to Schema.arr("Fields to erase when the user asks to remove them.", Schema.enumOf("Field", listOf("birth_date", "sex", "height", "body_weight"))),
             ))) {
             a.saveProfile(ProfileUpdate(
                 name = it.str("name"), goals = it.str("goals"), daysPerWeek = it.int("days_per_week"),
@@ -120,6 +126,8 @@ class CoachTools(private val a: AppActions) : ToolRegistry {
                 sex = it.str("sex")?.let(com.swoll.app.domain.Sex::valueOf), height = it.num("height"),
                 homeEquipment = it.equipment("home_equipment"),
                 gymEquipment = it.equipment("gym_equipment"), markOnboarded = it.bool("mark_onboarded"),
+                experience = it.str("experience"), currentLocation = it.loc("current_location"),
+                clear = (it["clear"] as? JsonArray)?.map { c -> c.jsonPrimitive.content }?.toSet(),
             ))
         },
         CoachTool("save_program", "Replace the active training program. The user confirms before it is saved. Every exercise_id must come from search_exercises. Use gym-equipment exercises; the app swaps them automatically at home.",
@@ -139,23 +147,51 @@ class CoachTools(private val a: AppActions) : ToolRegistry {
                     ), listOf("exercise_id", "sets", "rep_low", "rep_high"))),
                 ), listOf("name", "slots"))),
             ), listOf("name", "weeks", "days")), needsConfirmation = true, strict = true) { a.saveProgram(it.programSpec()) },
-        CoachTool("edit_program_slot", "Change one exercise slot in the program (exercise, sets or rep range). Get slot_id from get_program.",
+        CoachTool("edit_program_slot", "Change one exercise slot in the program (exercise, sets, rep range or cue). Get slot_id from get_program.",
             Schema.obj(mapOf(
                 "slot_id" to Schema.str("From get_program."),
                 "exercise_id" to Schema.str("New exercise id."),
                 "sets" to Schema.int("Working sets."),
                 "rep_low" to Schema.int("Bottom of rep range."),
                 "rep_high" to Schema.int("Top of rep range."),
+                "notes" to Schema.str("Cue shown for this slot; empty string clears it."),
             ), listOf("slot_id")), strict = true) {
-            a.editProgramSlot(it.req("slot_id"), it.str("exercise_id"), it.int("sets"), it.int("rep_low"), it.int("rep_high"))
+            a.editProgramSlot(it.req("slot_id"), it.str("exercise_id"), it.int("sets"), it.int("rep_low"), it.int("rep_high"), it.str("notes"))
         },
+        CoachTool("edit_program", "Rename the active program, change its description or its length in weeks. Only include what changes.",
+            Schema.obj(mapOf(
+                "name" to Schema.str("New name."), "description" to Schema.str("New description."), "weeks" to Schema.int("Length in weeks, 1 to 52."),
+            ))) { a.editProgram(it.str("name"), it.str("description"), it.int("weeks")) },
+        CoachTool("edit_program_day", "Rename a program day or change its focus. Get day_id from get_program.",
+            Schema.obj(mapOf("day_id" to Schema.str("From get_program."), "name" to Schema.str("New name."), "focus" to Schema.str("New focus.")), listOf("day_id"))) {
+            a.editProgramDay(it.req("day_id"), it.str("name"), it.str("focus"))
+        },
+        CoachTool("add_program_slot", "Add an exercise to a program day. To add or remove whole days, use save_program.",
+            Schema.obj(mapOf(
+                "day_id" to Schema.str("From get_program."),
+                "exercise_id" to Schema.str("Library id."),
+                "sets" to Schema.int("Working sets, 1 to 10."),
+                "rep_low" to Schema.int("Bottom of rep range."),
+                "rep_high" to Schema.int("Top of rep range."),
+                "notes" to Schema.str("Optional cue."),
+                "position" to Schema.int("0-based place in the day; omit to add it last."),
+            ), listOf("day_id", "exercise_id", "sets", "rep_low", "rep_high"))) {
+            a.addProgramSlot(it.req("day_id"), it.req("exercise_id"), it.int("sets") ?: 3, it.int("rep_low") ?: 8, it.int("rep_high") ?: 12, it.str("notes") ?: "", it.int("position"))
+        },
+        CoachTool("remove_program_slot", "Remove an exercise from a program day. Get slot_id from get_program.",
+            Schema.obj(mapOf("slot_id" to Schema.str("From get_program.")), listOf("slot_id"))) { a.removeProgramSlot(it.req("slot_id")) },
         CoachTool("set_location", "Switch where the user is training; the plan re-substitutes exercises for that equipment.",
             Schema.obj(mapOf("location" to Schema.enumOf("Location.", listOf("GYM", "HOME"))), listOf("location")), strict = true) { a.setLocation(it.loc("location")!!) },
-        CoachTool("start_workout", "Start today's workout and open the workout screen. Use location BODYWEIGHT for a one-off no-equipment workout (travel, hotel, park); it's logged like any other.",
-            Schema.obj(mapOf("location" to Schema.enumOf("Location; omit for the current one.", locations))), strict = true) { a.startWorkout(it.loc("location")) },
-        CoachTool("log_set", "Log a set in the live workout. Weight is in the user's units (0 for bodyweight); for holds and carries reps means seconds.",
+        CoachTool("start_workout", "Start today's workout and open the workout screen. Use location BODYWEIGHT for a one-off no-equipment workout (travel, hotel, park); it's logged like any other. Pass energy and soreness when the user tells you how they feel; low energy or high soreness trims sets or loads, as the Today check-in does.",
             Schema.obj(mapOf(
-                "session_exercise_id" to Schema.str("From get_live_workout."),
+                "location" to Schema.enumOf("Location; omit for the current one.", locations),
+                "day_id" to Schema.str("A program day from get_program; omit for the next day in rotation."),
+                "energy" to Schema.int("1 drained to 5 great."),
+                "soreness" to Schema.int("1 none to 5 very sore."),
+            )), strict = true) { a.startWorkout(it.loc("location"), it.str("day_id"), it.int("energy"), it.int("soreness")) },
+        CoachTool("log_set", "Log a set in the live workout, or add a missed set to a finished one (session_exercise_id from get_workout). Weight is in the user's units (0 for bodyweight); for holds and carries reps means seconds.",
+            Schema.obj(mapOf(
+                "session_exercise_id" to Schema.str("From get_live_workout or get_workout."),
                 "weight" to Schema.num("Weight in the user's units."),
                 "reps" to Schema.int("Reps completed."),
                 "rpe" to Schema.int("Effort 1 to 10, if the user said."),
@@ -163,7 +199,7 @@ class CoachTools(private val a: AppActions) : ToolRegistry {
             ), listOf("session_exercise_id", "weight", "reps")), strict = true) {
             a.logSet(it.req("session_exercise_id"), it.num("weight") ?: 0.0, it.int("reps") ?: 0, it.int("rpe"), it.bool("warmup") ?: false)
         },
-        CoachTool("edit_set", "Correct a logged set. Get set_id from get_live_workout.",
+        CoachTool("edit_set", "Correct a logged set in any workout. Get set_id from get_live_workout or get_workout.",
             Schema.obj(mapOf(
                 "set_id" to Schema.str("Set id."), "weight" to Schema.num("Weight in the user's units."),
                 "reps" to Schema.int("Reps."), "rpe" to Schema.int("Effort 1 to 10."),
@@ -184,6 +220,48 @@ class CoachTools(private val a: AppActions) : ToolRegistry {
                 "days_ago" to Schema.int("0 for today (default), 1 for yesterday, up to 30."),
             ), listOf("type", "minutes"))) {
             a.logActivity(com.swoll.app.domain.ActivityType.valueOf(it.req("type")), it.int("minutes") ?: 60, it.int("days_ago") ?: 0)
+        },
+        CoachTool("delete_set", "Delete one logged set from any workout. Get set_id from get_live_workout or get_workout.",
+            Schema.obj(mapOf("set_id" to Schema.str("Set id.")), listOf("set_id"))) { a.deleteSet(it.req("set_id")) },
+        CoachTool("mark_warmup_done", "Mark the live workout's warm-up as done.", Schema.obj(emptyMap())) { a.markWarmupDone() },
+        CoachTool("get_workout", "Read one workout, live or finished, with session_exercise_id and set_id values. Call before editing a past workout.",
+            Schema.obj(mapOf("session_id" to Schema.str("From list_workouts.")), listOf("session_id"))) { a.workout(it.req("session_id")) },
+        CoachTool("edit_workout", "Change a workout's name, notes or location, or a finished workout's date, start time or duration. Its sets move with it, and calories and Health Connect are updated. Only include what changes.",
+            Schema.obj(mapOf(
+                "session_id" to Schema.str("From list_workouts."),
+                "name" to Schema.str("New name."),
+                "date" to Schema.str("YYYY-MM-DD; keeps the time of day."),
+                "start_time" to Schema.str("HH:MM, 24-hour local time."),
+                "duration_minutes" to Schema.int("Length in minutes, 1 to 600."),
+                "notes" to Schema.str("Notes; empty string clears them."),
+                "location" to Schema.enumOf("Where it happened.", locations),
+            ), listOf("session_id"))) {
+            a.editWorkout(it.req("session_id"), it.str("name"), it.str("date"), it.str("start_time"), it.int("duration_minutes"), it.str("notes"), it.loc("location"))
+        },
+        CoachTool("add_workout_exercise", "Add an exercise to the live workout or a finished one. Then log its sets with log_set.",
+            Schema.obj(mapOf(
+                "session_id" to Schema.str("From list_workouts or get_live_workout."),
+                "exercise_id" to Schema.str("Library id."),
+                "sets" to Schema.int("Target sets, 1 to 10."),
+                "rep_low" to Schema.int("Bottom of rep range."),
+                "rep_high" to Schema.int("Top of rep range."),
+                "weight" to Schema.num("Target weight in the user's units; omit for bodyweight."),
+            ), listOf("session_id", "exercise_id", "sets", "rep_low", "rep_high"))) {
+            a.addWorkoutExercise(it.req("session_id"), it.req("exercise_id"), it.int("sets") ?: 3, it.int("rep_low") ?: 8, it.int("rep_high") ?: 12, it.num("weight"))
+        },
+        CoachTool("edit_workout_exercise", "Change an exercise's target sets, rep range or target weight in the live or a finished workout. Only include what changes.",
+            Schema.obj(mapOf(
+                "session_exercise_id" to Schema.str("From get_live_workout or get_workout."),
+                "sets" to Schema.int("Target sets, 0 to 10."),
+                "rep_low" to Schema.int("Bottom of rep range."),
+                "rep_high" to Schema.int("Top of rep range."),
+                "weight" to Schema.num("Target weight in the user's units."),
+            ), listOf("session_exercise_id"))) {
+            a.editWorkoutExercise(it.req("session_exercise_id"), it.int("sets"), it.int("rep_low"), it.int("rep_high"), it.num("weight"))
+        },
+        CoachTool("remove_workout_exercise", "Remove an exercise and all its logged sets from a workout. The user confirms first.",
+            Schema.obj(mapOf("session_exercise_id" to Schema.str("From get_live_workout or get_workout.")), listOf("session_exercise_id")), needsConfirmation = true) {
+            a.removeWorkoutExercise(it.req("session_exercise_id"))
         },
         CoachTool("list_workouts", "List finished workouts, newest first, with session_id, date, sets and total weight lifted.",
             Schema.obj(mapOf("limit" to Schema.int("How many, 1 to 30. Default 10.")))) { a.listWorkouts(it.int("limit") ?: 10) },
@@ -209,6 +287,8 @@ class CoachTools(private val a: AppActions) : ToolRegistry {
         } ?: "Replace your program."
         "finish_workout" -> "Finish and save this workout with what you've logged so far."
         "abandon_workout" -> a.liveWorkoutName()?.let { "Abandon \"$it\"? Nothing logged in it will be saved." } ?: "Abandon the workout in progress."
+        "remove_workout_exercise" -> a.describeWorkoutExercise(input.str("session_exercise_id"))?.let { "Remove $it?" }
+            ?: "Remove an exercise from a workout. (Swoll couldn't find it; approving will fail safely.)"
         "delete_workout" -> a.describeWorkout(input.str("session_id"))?.let { "Delete $it? It's removed from your history, progress and Health Connect." }
             ?: "Delete a workout. (Swoll couldn't find it; approving will fail safely.)"
         else -> tool.name

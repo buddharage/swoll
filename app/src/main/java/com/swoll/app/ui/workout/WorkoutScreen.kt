@@ -3,7 +3,6 @@ package com.swoll.app.ui.workout
 import android.net.Uri
 import android.widget.MediaController
 import android.widget.VideoView
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -14,7 +13,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.ui.graphics.graphicsLayer
-import com.swoll.app.ui.common.rollTransform
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
@@ -114,60 +112,62 @@ fun WorkoutScreen(onFinished: () -> Unit, onExit: () -> Unit, modifier: Modifier
     val timer by RestTimer.state.collectAsStateWithLifecycle()
     val progress by animateFloatAsState(if (totalSets == 0) 0f else doneSets / totalSets.toFloat(), label = "workoutProgress")
 
-    LazyColumn(
-        modifier.padding(horizontal = 16.dp),
-        contentPadding = PaddingValues(top = 8.dp, bottom = 96.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        item {
-            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.Transparent)) {
-                Column(Modifier.fillMaxWidth().background(HeroBrush).padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(session.session.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Color.White)
-                            ElapsedText(session.session.startedAt)
-                        }
-                        Button(
-                            onClick = { confirmFinish = true },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = HeroStart),
-                        ) { Text(if (allDone) "Finish" else "End early", fontWeight = FontWeight.Bold) }
-                        Box {
-                            IconButton(onClick = { menuOpen = true }) { Icon(Icons.Default.MoreVert, "More workout actions", tint = Color.White) }
-                            DropdownMenu(menuOpen, onDismissRequest = { menuOpen = false }) {
-                                DropdownMenuItem(text = { Text("Abandon workout") }, onClick = { menuOpen = false; confirmDiscard = true })
+    // The rest timer sits above the list, not in it, so it stays on screen however far the user scrolls.
+    Column(modifier.padding(horizontal = 16.dp)) {
+        if (timer != null) RestTimerBanner(Modifier.padding(top = 8.dp))
+        LazyColumn(
+            Modifier.weight(1f),
+            contentPadding = PaddingValues(top = 8.dp, bottom = 96.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            item {
+                Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.Transparent)) {
+                    Column(Modifier.fillMaxWidth().background(HeroBrush).padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(session.session.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Color.White)
+                                ElapsedText(session.session.startedAt)
+                            }
+                            Button(
+                                onClick = { confirmFinish = true },
+                                colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = HeroStart),
+                            ) { Text(if (allDone) "Finish" else "End early", fontWeight = FontWeight.Bold) }
+                            Box {
+                                IconButton(onClick = { menuOpen = true }) { Icon(Icons.Default.MoreVert, "More workout actions", tint = Color.White) }
+                                DropdownMenu(menuOpen, onDismissRequest = { menuOpen = false }) {
+                                    DropdownMenuItem(text = { Text("Abandon workout") }, onClick = { menuOpen = false; confirmDiscard = true })
+                                }
                             }
                         }
+                        if (session.session.readiness.name != "NORMAL") Text("Adjusted: ${session.session.readiness.label}", style = MaterialTheme.typography.labelMedium, color = Color.White)
+                        Text("$doneSets of $totalSets sets", style = MaterialTheme.typography.labelLarge, color = Color.White)
+                        LinearProgressIndicator(
+                            progress = { progress },
+                            modifier = Modifier.fillMaxWidth().height(8.dp),
+                            color = Color.White, trackColor = Color.White.copy(alpha = 0.3f),
+                        )
                     }
-                    if (session.session.readiness.name != "NORMAL") Text("Adjusted: ${session.session.readiness.label}", style = MaterialTheme.typography.labelMedium, color = Color.White)
-                    Text("$doneSets of $totalSets sets", style = MaterialTheme.typography.labelLarge, color = Color.White)
-                    LinearProgressIndicator(
-                        progress = { progress },
-                        modifier = Modifier.fillMaxWidth().height(8.dp),
-                        color = Color.White, trackColor = Color.White.copy(alpha = 0.3f),
-                    )
                 }
             }
-        }
-        // Only added while a timer runs, so an idle timer doesn't leave a double gap.
-        if (timer != null) item(key = "rest") { RestTimerBanner(Modifier.animateItem()) }
-        message?.let { item { Text(it, color = MaterialTheme.colorScheme.error) } }
-        if (!session.session.warmupDone) item {
-            val custom by vm.customWarmup.collectAsStateWithLifecycle()
-            SectionCard("5-minute warm-up") {
-                if (custom != null) {
-                    Text(custom!!)
-                } else {
-                    vm.warmupDrills(session).forEach { d ->
-                        Text("${d.name} (${d.seconds}s)", fontWeight = FontWeight.Medium)
-                        Text(d.cue, style = MaterialTheme.typography.bodySmall)
+            message?.let { item { Text(it, color = MaterialTheme.colorScheme.error) } }
+            if (!session.session.warmupDone) item {
+                val custom by vm.customWarmup.collectAsStateWithLifecycle()
+                SectionCard("5-minute warm-up") {
+                    if (custom != null) {
+                        Text(custom!!)
+                    } else {
+                        vm.warmupDrills(session).forEach { d ->
+                            Text("${d.name} (${d.seconds}s)", fontWeight = FontWeight.Medium)
+                            Text(d.cue, style = MaterialTheme.typography.bodySmall)
+                        }
+                        if (vm.hasCoach) OutlinedButton(onClick = vm::askCoachWarmup) { Text("Ask Coach for a custom warm-up") }
                     }
-                    if (vm.hasCoach) OutlinedButton(onClick = vm::askCoachWarmup) { Text("Ask Coach for a custom warm-up") }
+                    Button(onClick = vm::finishWarmup) { Text("Warm-up done") }
                 }
-                Button(onClick = vm::finishWarmup) { Text("Warm-up done") }
             }
-        }
-        items(session.exercises, key = { it.entry.id }) { e ->
-            ExerciseCard(e, units, isCurrent = active?.entry?.id == e.entry.id, vm, Modifier.animateItem())
+            items(session.exercises, key = { it.entry.id }) { e ->
+                ExerciseCard(e, units, isCurrent = active?.entry?.id == e.entry.id, vm, Modifier.animateItem())
+            }
         }
     }
 
@@ -220,9 +220,7 @@ fun RestTimerBanner(modifier: Modifier = Modifier) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(if (s.finished || remaining == 0) "Rest over" else "Rest", style = MaterialTheme.typography.labelLarge)
-                    AnimatedContent(remaining, transitionSpec = { rollTransform(targetState > initialState) }, label = "rest") { r ->
-                        Text("%d:%02d".format(r / 60, r % 60), style = MaterialTheme.typography.displaySmall)
-                    }
+                    Text("%d:%02d".format(remaining / 60, remaining % 60), style = MaterialTheme.typography.displaySmall)
                 }
                 TextButton(onClick = RestTimer::stop) { Text("Skip") }
             }
@@ -424,9 +422,10 @@ private fun SetLogger(e: LiveExercise, units: Units, vm: WorkoutViewModel) {
     val loaded = Loading.isLoaded(e.exercise.loadType)
     val step = Loading.increment(e.exercise.loadType, units).takeIf { it > 0 } ?: if (units == Units.LB) 5.0 else 2.0
     val key = e.sets.size
-    var weight by remember(e.entry.id, key) { mutableDoubleStateOf(kgToUnit(prefill.weightKg, units).roundTo(step)) }
-    var reps by remember(e.entry.id, key) { mutableIntStateOf(prefill.reps) }
-    var warmup by remember(e.entry.id, key) { mutableStateOf(prefill.isWarmup) }
+    // Keyed on the prefill too, so a target Coach or sync changes mid-workout shows up in the fields.
+    var weight by remember(e.entry.id, key, prefill) { mutableDoubleStateOf(kgToUnit(prefill.weightKg, units).roundTo(step)) }
+    var reps by remember(e.entry.id, key, prefill) { mutableIntStateOf(prefill.reps) }
+    var warmup by remember(e.entry.id, key, prefill) { mutableStateOf(prefill.isWarmup) }
     // Unrated until touched, so an untouched slider doesn't log a 7 nobody chose.
     var rpe by remember(e.entry.id, key) { mutableStateOf<Float?>(null) }
     val timed = e.exercise.loadType == LoadType.TIMED

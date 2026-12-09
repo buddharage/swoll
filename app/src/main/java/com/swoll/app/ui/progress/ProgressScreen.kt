@@ -101,7 +101,7 @@ internal fun estimatedOneRepMax(weightKg: Double, reps: Int): Double = if (reps 
 
 enum class WeightStatus { LOADING, OK, NO_HEALTH_CONNECT, NO_PERMISSION, NO_DATA, ERROR }
 
-class ProgressViewModel(private val c: AppContainer) : ViewModel() {
+class ProgressViewModel(val c: AppContainer) : ViewModel() {
     private val _state = MutableStateFlow(ProgressState())
     val state: StateFlow<ProgressState> = _state
     val workoutsChart = CartesianChartModelProducer()
@@ -200,6 +200,7 @@ fun ProgressScreen(onOpenWorkout: (String) -> Unit, modifier: Modifier = Modifie
     val vm = appViewModel { ProgressViewModel(it) }
     val s by vm.state.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { vm.load() }
+    LaunchedEffect(Unit) { vm.c.db.trainingChanges().collect { vm.load() } }
     val permissions = androidx.activity.compose.rememberLauncherForActivityResult(com.swoll.app.health.HealthConnectManager.requestContract()) { vm.load() }
     val unit = if (s.units == Units.LB) "lb" else "kg"
 

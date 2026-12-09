@@ -86,6 +86,8 @@ class CoachTools(private val a: AppActions) : ToolRegistry {
                 "location" to Schema.enumOf("Only exercises possible with that location's equipment.", locations),
                 "joint_friendly_only" to Schema.bool("Only exercises that are easy on the joints."),
             ))) { a.searchExercises(it.str("query"), it.str("pattern")?.let(MovementPattern::valueOf), it.loc("location"), it.bool("joint_friendly_only") ?: false) },
+        CoachTool("get_strength_score", "Read the user's strength score (0-100) overall, per muscle and per lift, from their best lifts in the last 90 days against standards for their sex and body weight.",
+            Schema.obj(emptyMap())) { a.strengthScore() },
         CoachTool("get_form_cues", "Read the setup, execution, breathing cues and two common beginner mistakes for an exercise. Call when the user asks to check their form.",
             Schema.obj(mapOf("exercise_id" to Schema.str("Exercise id.")), listOf("exercise_id"))) { a.formCues(it.req("exercise_id")) },
         CoachTool("get_live_workout", "Read the workout in progress: session_exercise_id values, targets, logged sets with set_id, and elapsed minutes. Call before any in-workout change.",

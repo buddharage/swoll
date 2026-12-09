@@ -92,6 +92,9 @@ data class ProgressState(
     val requestable: Set<String> = emptySet(),
     val recent: List<WorkoutListItem> = emptyList(),
     val message: String? = null,
+    val strengthScore: com.swoll.app.data.repo.StrengthResult? = null,
+    /** Overall strength score at the end of each of the last 12 weeks, as (epochDay, score); weeks with nothing scored are left out. */
+    val strengthTrend: List<Pair<Long, Int>> = emptyList(),
 )
 
 enum class StrengthMetric(val label: String) { TOP_SET("Heaviest set"), E1RM("Estimated 1-rep max") }
@@ -107,6 +110,7 @@ class ProgressViewModel(val c: AppContainer) : ViewModel() {
     val workoutsChart = CartesianChartModelProducer()
     val strengthChart = CartesianChartModelProducer()
     val weightChart = CartesianChartModelProducer()
+    val scoreChart = CartesianChartModelProducer()
 
     fun load() = viewModelScope.launch {
         c.ready()
@@ -140,6 +144,12 @@ class ProgressViewModel(val c: AppContainer) : ViewModel() {
             else -> WeightStatus.OK
         }
         val recent = c.workouts.recent(if (_state.value.showAll) Int.MAX_VALUE else RECENT)
+        val strengthNow = c.workouts.strength()
+        val trend = if (strengthNow.report == null) emptyList() else (11 downTo 0).mapNotNull { w ->
+            val end = today.minusWeeks(w.toLong())
+            val at = end.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli() - 1
+            c.workouts.strength(at).report?.let { end.toEpochDay() to it.overall }
+        }
         _state.update {
             it.copy(
                 units = units, volume = VolumeAnalyzer.weekly(c.workouts.weekSets(), lib),
@@ -147,8 +157,10 @@ class ProgressViewModel(val c: AppContainer) : ViewModel() {
                 tracked = tracked, bodyWeight = weights, recent = recent,
                 weightStatus = weightStatus, weightError = weightError,
                 requestable = runCatching { hc.requestablePermissions() }.getOrDefault(emptySet()),
+                strengthScore = strengthNow, strengthTrend = trend,
             )
         }
+        if (trend.size >= 2) scoreChart.runTransaction { lineSeries { series(trend.map { it.first }, trend.map { it.second }) } }
         if (perWeek.any { it > 0 }) workoutsChart.runTransaction { columnSeries { series(perWeek) } }
         if (weights.size >= 2) weightChart.runTransaction { lineSeries { series(weights.map { it.first }, weights.map { it.second }) } }
         (_state.value.selected ?: tracked.firstOrNull())?.let { select(it) }
@@ -206,6 +218,7 @@ fun ProgressScreen(onOpenWorkout: (String) -> Unit, modifier: Modifier = Modifie
 
     Column(modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         com.swoll.app.ui.common.ScreenTitle("Progress")
+        StrengthScoreCard(s, vm)
         BodyWeightCard(s, unit, vm, onGrant = { permissions.launch(s.requestable) })
         SectionCard("Recent workouts") {
             s.message?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary) }
@@ -279,6 +292,39 @@ fun ProgressScreen(onOpenWorkout: (String) -> Unit, modifier: Modifier = Modifie
             }
         }
         Spacer(Modifier.height(96.dp))
+    }
+}
+
+@Composable
+private fun StrengthScoreCard(s: ProgressState, vm: ProgressViewModel) {
+    val result = s.strengthScore ?: return
+    SectionCard("Strength score") {
+        val report = result.report
+        when {
+            result.missing.isNotEmpty() -> Text("Add your ${result.missing.joinToString(" and ")} in Settings > About you to see how your lifts compare.")
+            report == null -> Text("Log one of the main lifts (presses, rows, pulldowns, squats, deadlifts, hip thrusts, leg press) to get a score.")
+            else -> {
+                Text("${report.overall}", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
+                Text("${report.level.label} · out of 100, against lifters of your sex and body weight", style = MaterialTheme.typography.bodySmall)
+                report.muscles.forEach { m ->
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(m.muscle.label, Modifier.width(110.dp), style = MaterialTheme.typography.bodyMedium)
+                        androidx.compose.material3.LinearProgressIndicator(progress = { m.score / 100f }, modifier = Modifier.weight(1f).height(8.dp))
+                        Text("${m.score}", Modifier.width(32.dp), style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+                Text("Each muscle scores its best lift from the last 90 days. Standards: Strength Level (strengthlevel.com) community data; not adjusted for age.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (s.strengthTrend.size >= 2) {
+                    val fmt = java.time.format.DateTimeFormatter.ofPattern("d MMM")
+                    val dates = CartesianValueFormatter { _, x, _ -> LocalDate.ofEpochDay(x.toLong()).format(fmt) }
+                    Text("Score at the end of each week", style = MaterialTheme.typography.labelMedium)
+                    CartesianChartHost(
+                        rememberCartesianChart(rememberLineCartesianLayer(), startAxis = VerticalAxis.rememberStart(), bottomAxis = HorizontalAxis.rememberBottom(valueFormatter = dates)),
+                        vm.scoreChart, Modifier.height(160.dp),
+                    )
+                }
+            }
+        }
     }
 }
 

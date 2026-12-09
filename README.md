@@ -37,7 +37,9 @@ Each workout starts with a five-minute warm-up matched to the day's movements. E
 - warm-up sets ramping up to your working weight on the big lifts
 - your sets, prefilled from last time
 
-Logging a set is one tap. Adjust weight and reps with the +/- buttons, or tap the number to type it, and rate how hard it felt (RPE 1 to 10) if you want to. Tap a logged set to fix it. Weights move up on their own: once you hit the top of the rep range on every set, the next session adds weight (double progression). If a lift stays at the same weight for three full sessions without adding a rep, the next session drops it about 10% so you can build back up, and Today says why.
+Logging a set is one tap. Adjust weight and reps with the +/- buttons, or tap the number to type it, and rate it Easy, Good or Hard (or a finer RPE 1 to 10) if you want to. Tap a logged set to fix it.
+
+Weights and reps move up on their own. Each set has its own rep target, and every session one set climbs a rep, first set first. Once every set reaches the top of the range, the weight goes up one step and the reps restart where your estimated one-rep max says you can work with two reps in reserve. A session rated Easy climbs two sets; a Hard set holds things where they are. Weights round to standard steps (for example 5 lb dumbbells), not your own plates. If a lift stays at the same weight for three full sessions without adding a rep, the next session drops it about 10% so you can build back up, and Today says why.
 
 Exercises don't have to go in order. Tap another exercise's name to do it next, or use its menu to swap it for something your equipment allows (joint-friendly only, if you like) or skip it.
 
@@ -72,6 +74,7 @@ Coach also answers general questions about training, recovery, and why your prog
 
 The Progress tab shows:
 
+- a strength score from 0 to 100, overall and per muscle, charted week by week. Your best lifts from the last 90 days are compared with published standards for your sex and body weight (Beginner 20, Novice 40, Intermediate 60, Advanced 80, Elite 100). It needs your sex and weight, and isn't adjusted for age
 - your recent workouts (tap one to see and fix its sets, or "Show all workouts"), each with a delete button that also removes it from your charts and Health Connect
 - weekly sets per muscle group, colour-coded green when you're in the useful range of 6 to 20 sets, amber when under, red when over
 - a strength chart for each lift by date, as your heaviest set or your estimated one-rep max
@@ -118,4 +121,4 @@ The exercise library lives in `tools/exercise_curation.py`. `tools/build_seed.py
 
 ## Credits
 
-Exercise instructions and photos come from [free-exercise-db](https://github.com/yuhonas/free-exercise-db) (Unlicense). Videos are from [wger](https://wger.de) (CC BY-SA 4.0), streamed with attribution. Charts use [Vico](https://github.com/patrykandpatrick/vico) (Apache 2.0). The app icon is the flexed biceps from [Noto Emoji](https://github.com/googlefonts/noto-emoji) (Apache 2.0).
+Exercise instructions and photos come from [free-exercise-db](https://github.com/yuhonas/free-exercise-db) (Unlicense). Videos are from [wger](https://wger.de) (CC BY-SA 4.0), streamed with attribution. Charts use [Vico](https://github.com/patrykandpatrick/vico) (Apache 2.0). The app icon is the flexed biceps from [Noto Emoji](https://github.com/googlefonts/noto-emoji) (Apache 2.0). Strength standards are the bodyweight-ratio tables from [Strength Level](https://strengthlevel.com/strength-standards), one page per lift.

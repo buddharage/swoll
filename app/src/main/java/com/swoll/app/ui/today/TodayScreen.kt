@@ -207,7 +207,9 @@ fun TodayScreen(onOpenWorkout: () -> Unit, onOpenOnboarding: () -> Unit, modifie
                     val target = if (Loading.isLoaded(item.exercise.loadType) && item.recommendation.weightKg > 0) {
                         "  @ ${Loading.display(item.recommendation.weightKg, s.units)}"
                     } else ""
-                    Text("${item.sets} sets × ${item.repLow}-${item.repHigh}$target", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val reps = item.recommendation.setReps.takeIf { it.isNotEmpty() }?.let { r -> if (r.distinct().size == 1) "${r.first()} reps" else "${r.joinToString(", ")} reps" }
+                        ?: "${item.repLow}-${item.repHigh}"
+                    Text("${item.sets} sets × $reps$target", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (item.recommendation.deload) Text(item.recommendation.reason, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.tertiary)
                     if (item.substituted) Text("Swapped from ${item.original.name}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
                     if (!item.fits) Text("Nothing in the library fits this location; ask Coach for an alternative.", color = MaterialTheme.colorScheme.error)

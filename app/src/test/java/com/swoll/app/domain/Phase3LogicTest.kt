@@ -153,6 +153,18 @@ class SetPrefillTest {
         assertFalse(p.isWarmup)
     }
 
+    @Test fun prefillsEachSetWithItsLadderTarget() {
+        val warmups = listOf(WarmupSet(6.0, 8))
+        val ladder = listOf(11, 10, 10)
+        assertTrue(SetPrefill.next(12.0, 8, 12, emptyList(), emptyList(), warmups, ladder).isWarmup)
+        val afterWarmup = listOf(TestData.set("goblet_squat", 6.0, 8, warmup = true))
+        assertEquals(11, SetPrefill.next(12.0, 8, 12, afterWarmup, emptyList(), warmups, ladder).reps)
+        val afterFirst = afterWarmup + TestData.set("goblet_squat", 12.0, 11, 0)
+        val second = SetPrefill.next(12.0, 8, 12, afterFirst, emptyList(), warmups, ladder)
+        assertEquals(10, second.reps)
+        assertEquals(12.0, second.weightKg, 0.0)
+    }
+
     @Test fun completingWorkingSetStartsTimer() {
         assertTrue(SetPrefill.startsRestTimer(isWarmup = false))
         assertFalse(SetPrefill.startsRestTimer(isWarmup = true))

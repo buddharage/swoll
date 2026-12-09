@@ -76,6 +76,7 @@ class AppActions(private val c: AppContainer) {
                         put("sets", i.sets); put("reps", "${i.repLow}-${i.repHigh}")
                         if (Loading.isLoaded(i.exercise.loadType)) put("weight", w(i.recommendation.weightKg))
                         put("progression_note", i.recommendation.reason)
+                        putJsonArray("set_reps") { i.recommendation.setReps.forEach { add(it) } }
                     })
                 }
             }
@@ -197,10 +198,32 @@ class AppActions(private val c: AppContainer) {
                         put("target_sets", e.entry.targetSets); put("reps", "${e.entry.repLow}-${e.entry.repHigh}")
                         e.entry.targetWeightKg?.takeIf { Loading.isLoaded(e.exercise.loadType) }?.let { put("target_weight", w(it)) }
                         put("rest_seconds", e.restSeconds)
+                        putJsonArray("set_reps") { e.setReps.forEach { add(it) } }
                         putJsonArray("logged") {
                             e.sets.forEach { s -> add(buildJsonObject { put("set_id", s.id); put("text", "${if (s.isWarmup) "warm-up " else ""}${w(s.weightKg)} x ${s.reps}") }) }
                         }
                         put("complete", e.complete)
+                    })
+                }
+            }
+        }
+    }
+
+    suspend fun strengthScore(): JsonElement {
+        val r = c.workouts.strength()
+        val report = r.report ?: return JsonPrimitive(
+            if (r.missing.isNotEmpty()) "No score: the profile has no ${r.missing.joinToString(" or ")}. Ask for it and save it with save_profile."
+            else "No score yet: nothing logged in the last 90 days has a published standard.",
+        )
+        return buildJsonObject {
+            put("overall", report.overall); put("level", report.level.label)
+            put("scale", "0-100; Beginner 20, Novice 40, Intermediate 60, Advanced 80, Elite 100, against Strength Level standards for the user's sex and body weight")
+            putJsonArray("muscles") { report.muscles.forEach { m -> add(buildJsonObject { put("muscle", m.muscle.label); put("score", m.score); put("level", m.level.label); put("best_lift", m.bestLift) }) } }
+            putJsonArray("lifts") {
+                report.lifts.forEach { l ->
+                    add(buildJsonObject {
+                        put("exercise", l.exercise.name); put("estimated_one_rep_max", w(l.oneRepMaxKg))
+                        put("times_body_weight", r1(l.ratio)); put("score", l.score); put("level", l.level.label)
                     })
                 }
             }

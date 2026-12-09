@@ -14,6 +14,8 @@ object SetPrefill {
         doneThisSession: List<SetLogEntity>,
         lastSession: List<SetLogEntity>,
         warmups: List<WarmupSet>,
+        /** Per-set rep targets from [ProgressionEngine]; when given, set k is prefilled with its own target. */
+        setReps: List<Int> = emptyList(),
     ): Prefill {
         val warmupsDone = doneThisSession.count { it.isWarmup }
         val workingDone = doneThisSession.filter { !it.isWarmup }
@@ -21,7 +23,11 @@ object SetPrefill {
             val w = warmups[warmupsDone]
             return Prefill(w.weightKg, w.reps, isWarmup = true)
         }
-        workingDone.lastOrNull()?.let { return Prefill(it.weightKg, it.reps, isWarmup = false) }
+        workingDone.lastOrNull()?.let { return Prefill(it.weightKg, setReps.getOrNull(workingDone.size) ?: it.reps, isWarmup = false) }
+        setReps.firstOrNull()?.let { first ->
+            val weight = targetWeightKg ?: lastSession.filter { !it.isWarmup }.maxOfOrNull { it.weightKg } ?: 0.0
+            return Prefill(weight, first, isWarmup = false)
+        }
 
         val lastWorking = lastSession.filter { !it.isWarmup }
         val weight = targetWeightKg ?: lastWorking.maxOfOrNull { it.weightKg } ?: 0.0

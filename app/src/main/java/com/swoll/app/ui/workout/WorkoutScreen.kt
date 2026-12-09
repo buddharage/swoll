@@ -67,6 +67,7 @@ import com.swoll.app.domain.Units
 import com.swoll.app.domain.kgToUnit
 import com.swoll.app.domain.unitToKg
 import com.swoll.app.timer.RestTimer
+import com.swoll.app.domain.ProgressionEngine
 import com.swoll.app.ui.common.AssetImage
 import com.swoll.app.ui.common.SectionCard
 import com.swoll.app.ui.common.Stepper
@@ -275,6 +276,7 @@ private fun ExerciseCard(e: LiveExercise, units: Units, isCurrent: Boolean, vm: 
                     val weight = e.entry.targetWeightKg?.takeIf { loaded && it > 0 }?.let { " @ ${Loading.display(it, units)}" } ?: ""
                     val unit = if (e.exercise.loadType == LoadType.TIMED) "s" else ""
                     Text("${e.workingDone}/${e.entry.targetSets} sets  ·  ${e.entry.repLow}-${e.entry.repHigh}$unit$weight")
+                    if (e.setReps.isNotEmpty()) Text("Aim: ${e.setReps.joinToString(", ")}$unit", style = MaterialTheme.typography.bodySmall)
                 }
                 if (e.complete) Text("Done ✓", fontWeight = FontWeight.Bold)
                 if (!e.complete) Box {
@@ -462,14 +464,15 @@ private val MAX_WEIGHT = mapOf(Units.LB to 2000.0, Units.KG to 1000.0)
 
 @Composable
 private fun RpeSlider(rpe: Float?, onChange: (Float?) -> Unit) {
-    if (rpe == null) {
-        TextButton(onClick = { onChange(7f) }) { Text("Rate effort (optional)") }
-        return
+    // Easy and Hard steer the next session's targets (see ProgressionEngine); the slider stays for finer ratings.
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        val r = rpe?.roundToInt()
+        FilterChip(selected = r != null && r <= ProgressionEngine.EASY_RPE, onClick = { onChange(if (r != null && r <= ProgressionEngine.EASY_RPE) null else ProgressionEngine.EASY_RPE.toFloat()) }, label = { Text("Easy") }, colors = chipColors())
+        FilterChip(selected = r != null && r in (ProgressionEngine.EASY_RPE + 1) until ProgressionEngine.HARD_RPE, onClick = { onChange(if (r != null && r in (ProgressionEngine.EASY_RPE + 1) until ProgressionEngine.HARD_RPE) null else 8f) }, label = { Text("Good") }, colors = chipColors())
+        FilterChip(selected = r != null && r >= ProgressionEngine.HARD_RPE, onClick = { onChange(if (r != null && r >= ProgressionEngine.HARD_RPE) null else ProgressionEngine.HARD_RPE.toFloat()) }, label = { Text("Hard") }, colors = chipColors())
     }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("Effort (RPE): ${rpe.roundToInt()}/10  ·  ${rpeHint(rpe.roundToInt())}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-        TextButton(onClick = { onChange(null) }) { Text("Clear") }
-    }
+    if (rpe == null) return
+    Text("Effort (RPE): ${rpe.roundToInt()}/10  ·  ${rpeHint(rpe.roundToInt())}", style = MaterialTheme.typography.bodySmall)
     Slider(value = rpe, onValueChange = { onChange(it) }, valueRange = 1f..10f, steps = 8)
 }
 

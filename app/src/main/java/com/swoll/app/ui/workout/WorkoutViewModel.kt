@@ -47,7 +47,7 @@ class WorkoutViewModel(private val c: AppContainer) : ViewModel() {
     fun warmupDrills(session: LiveSession) = WarmupRoutineBuilder.build(session.exercises.map { it.exercise.pattern })
 
     fun prefill(e: LiveExercise) = SetPrefill.next(
-        e.entry.targetWeightKg, e.entry.repLow, e.entry.repHigh, e.sets, e.lastTime, e.warmups,
+        e.entry.targetWeightKg, e.entry.repLow, e.entry.repHigh, e.sets, e.lastTime, e.warmups, e.setReps,
     )
 
     fun finishWarmup() = viewModelScope.launch { c.workouts.markWarmupDone(); c.sync.syncIfSignedIn() }

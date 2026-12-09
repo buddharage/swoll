@@ -61,6 +61,8 @@ data class LiveExercise(
     val lastTime: List<SetLogEntity>,
     val warmups: List<WarmupSet>,
     val restSeconds: Int,
+    /** Rep target for each working set, from the rep ladder. */
+    val setReps: List<Int> = emptyList(),
 ) {
     val workingDone: Int get() = sets.count { !it.isWarmup }
     val complete: Boolean get() = workingDone >= entry.targetSets
@@ -89,6 +91,11 @@ data class CompressResult(val changes: List<String>, val estimatedMinutes: Int, 
 
 /** Seconds of work per set used for time estimates, on top of the rest period. */
 private const val WORK_SECONDS_PER_SET = 40
+
+/** [missing] names the profile fields the score needs and doesn't have (sex, weight). */
+data class StrengthResult(val report: com.swoll.app.domain.StrengthReport?, val missing: List<String>)
+
+private const val STRENGTH_WINDOW_MS = 90L * 86_400_000
 
 data class EditSessionResult(val session: WorkoutSessionEntity, val healthConnect: Boolean?)
 
@@ -152,6 +159,17 @@ class WorkoutRepository(
         return TodayPlan(day, location, items)
     }
 
+    /**
+     * The ladder for an exercise in a live workout, recomputed from last time since targets aren't stored. A target
+     * weight above last time's (a step up, or a swap) starts the ladder at the bottom.
+     */
+    private suspend fun liveSetReps(ex: ExerciseEntity, e: SessionExerciseEntity, lastTime: List<SetLogEntity>, units: com.swoll.app.domain.Units): List<Int> {
+        // With history, so a deload shows the same bottom-of-range ladder here as on Today.
+        val rec = ProgressionEngine.recommend(ex, e.repLow, e.repHigh, e.targetSets, lastTime, units, db.sets().historyForExercise(ex.id))
+        val target = e.targetWeightKg ?: 0.0
+        return if (target > rec.weightKg + 1e-6) List(e.targetSets) { e.repLow } else rec.setReps.take(e.targetSets)
+    }
+
     /** Slot ranges suit the programmed lift; a swap to an unloaded variation uses that variation's own range. */
     private fun repRangeFor(ex: ExerciseEntity, slot: ProgramSlotEntity): Pair<Int, Int> =
         if (ex.id != slot.exerciseId && ex.loadType in setOf(LoadType.BODYWEIGHT, LoadType.BAND, LoadType.TIMED)) {
@@ -177,12 +195,14 @@ class WorkoutRepository(
         val bySe = sets.groupBy { it.sessionExerciseId }
         return LiveSession(s, entries.map { e ->
             val ex = exercise(e.exerciseId)
+            val lastTime = db.sets().lastSessionSets(ex.id, excludeSessionId = s.id)
             LiveExercise(
                 entry = e, exercise = ex,
                 sets = bySe[e.id].orEmpty().sortedBy { it.completedAt },
-                lastTime = db.sets().lastSessionSets(ex.id, excludeSessionId = s.id),
+                lastTime = lastTime,
                 warmups = WarmupSetGenerator.generate(ex, e.targetWeightKg ?: 0.0, units),
                 restSeconds = RestDefaults.seconds(ex),
+                setReps = liveSetReps(ex, e, lastTime, units),
             )
         }, focusedId)
     }
@@ -585,4 +605,15 @@ class WorkoutRepository(
     suspend fun history(exerciseId: String): List<SetLogEntity> = db.sets().historyForExercise(exerciseId)
 
     suspend fun setsSince(fromMillis: Long): List<SetLogEntity> = db.sets().finishedSince(fromMillis)
+
+    /** Strength score from the best lifts of the 90 days up to [at], against standards for the user's sex and current weight. */
+    suspend fun strength(at: Long = System.currentTimeMillis()): StrengthResult {
+        val p = profile.get()
+        val weight = health.currentWeightKg(p.bodyWeightKg)
+        val sex = p.sex
+        val missing = listOfNotNull("sex".takeIf { sex == null }, "weight".takeIf { weight == null })
+        if (sex == null || weight == null) return StrengthResult(null, missing)
+        val sets = db.sets().finishedSince(at - STRENGTH_WINDOW_MS).filter { it.completedAt <= at }
+        return StrengthResult(com.swoll.app.domain.StrengthScore.report(sets, library(), sex, weight), emptyList())
+    }
 }

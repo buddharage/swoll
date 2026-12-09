@@ -82,4 +82,69 @@ class ProgressionEngineTest {
         assertFalse(rec.increased)
         assertEquals(0.0, rec.weightKg, 0.0)
     }
+
+    private fun lb(v: Double) = unitToKg(v, Units.LB)
+    private fun sets(weightLb: Double, vararg reps: Int, rpe: Int? = null) =
+        reps.mapIndexed { i, r -> TestData.set(db.id, lb(weightLb), r, i, rpe = rpe) }
+
+    @Test fun ladderClimbsOneSetPerSessionFirstSetFirst() {
+        val rec = ProgressionEngine.recommend(db, 8, 12, 3, sets(25.0, 9, 9, 8), Units.LB)
+        assertEquals(listOf(10, 9, 8), rec.setReps)
+        assertEquals(8, rec.targetReps)
+        assertEquals(lb(25.0), rec.weightKg, 1e-9)
+    }
+
+    @Test fun easySessionClimbsTwoRungs() {
+        val rec = ProgressionEngine.recommend(db, 8, 12, 3, sets(25.0, 9, 9, 8, rpe = 6), Units.LB)
+        assertEquals(listOf(10, 10, 8), rec.setReps)
+    }
+
+    @Test fun hardSetHoldsTheLadder() {
+        val last = sets(25.0, 9, 9) + TestData.set(db.id, lb(25.0), 8, 2, rpe = 9)
+        assertEquals(listOf(9, 9, 8), ProgressionEngine.recommend(db, 8, 12, 3, last, Units.LB).setReps)
+    }
+
+    @Test fun fullLadderThatFeltHardRepeatsBeforeAddingWeight() {
+        val rec = ProgressionEngine.recommend(db, 8, 12, 3, sets(25.0, 12, 12, 12, rpe = 9), Units.LB)
+        assertFalse(rec.increased)
+        assertEquals(lb(25.0), rec.weightKg, 1e-9)
+        assertEquals(listOf(12, 12, 12), rec.setReps)
+    }
+
+    @Test fun newWeightStartsWhereTheOneRepMaxPoints() {
+        // 25 lb x 12 -> e1RM 35 lb. At 30 lb that predicts 5 reps, less 2 in reserve -> 3, held at the bottom (8).
+        assertEquals(listOf(8, 8, 8), ProgressionEngine.recommend(db, 8, 12, 3, sets(25.0, 12, 12, 12), Units.LB).setReps)
+        // A wide range lets the estimate show: 100 x 20 -> e1RM 166.7; at 105 that is 17 reps, 15 with reserve.
+        assertEquals(15, ProgressionEngine.startingReps(166.7, 105.0, 5, 20))
+    }
+
+    @Test fun shortSessionFillsMissingSetsWithItsLowest() {
+        val rec = ProgressionEngine.recommend(db, 8, 12, 3, sets(25.0, 10), Units.LB)
+        assertEquals(listOf(11, 10, 10), rec.setReps)
+    }
+
+    @Test fun ladderReadsOnlyTheTopWeight() {
+        val last = sets(20.0, 12) + listOf(TestData.set(db.id, lb(25.0), 9, 1), TestData.set(db.id, lb(25.0), 8, 2))
+        val rec = ProgressionEngine.recommend(db, 8, 12, 3, last, Units.LB)
+        assertEquals(lb(25.0), rec.weightKg, 1e-9)
+        assertEquals(listOf(10, 8, 8), rec.setReps)
+    }
+
+    @Test fun unloadedLiftAtTheTopKeepsTheTop() {
+        val pu = TestData.exercise("push_up")
+        val last = (0 until 3).map { TestData.set(pu.id, 0.0, 15, it) }
+        assertEquals(listOf(15, 15, 15), ProgressionEngine.recommend(pu, 8, 15, 3, last, Units.LB).setReps)
+    }
+
+    @Test fun oneRepMaxUsesEpley() {
+        assertEquals(133.33, ProgressionEngine.estimatedOneRepMax(100.0, 10), 0.01)
+        assertEquals(0.0, ProgressionEngine.estimatedOneRepMax(100.0, 0), 0.0)
+    }
+
+    @Test fun zeroPlannedSetsDoesNotThrow() {
+        // A live exercise skipped after warm-ups keeps its entry with zero target sets.
+        val rec = ProgressionEngine.recommend(db, 8, 12, 0, sets(25.0, 9, 9), Units.LB)
+        assertEquals(emptyList<Int>(), rec.setReps)
+        assertEquals(8, rec.targetReps)
+    }
 }

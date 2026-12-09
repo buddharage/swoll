@@ -158,7 +158,7 @@ fun TodayScreen(onOpenWorkout: () -> Unit, onOpenOnboarding: () -> Unit, modifie
                     title = plan.day?.day?.name ?: "No program",
                     subtitle = plan.day?.day?.focus?.takeIf { it.isNotBlank() },
                     detail = "${plan.items.size} exercises · ${plan.items.sumOf { it.sets }} sets · ${s.location.label}",
-                    button = if (s.workoutInProgress) "Resume workout" else "Start workout",
+                    button = (if (s.workoutInProgress) "Resume workout" else "Start workout").takeUnless { checkIn },
                     enabled = plan.items.isNotEmpty() || s.workoutInProgress,
                     onClick = { if (s.workoutInProgress) onOpenWorkout() else checkIn = true },
                 )
@@ -195,7 +195,7 @@ fun TodayScreen(onOpenWorkout: () -> Unit, onOpenOnboarding: () -> Unit, modifie
 }
 
 @Composable
-private fun HeroCard(title: String, subtitle: String?, detail: String, button: String, enabled: Boolean, onClick: () -> Unit) {
+private fun HeroCard(title: String, subtitle: String?, detail: String, button: String?, enabled: Boolean, onClick: () -> Unit) {
     androidx.compose.material3.Card(Modifier.fillMaxWidth()) {
         Column(
             Modifier.fillMaxWidth().background(HeroBrush).padding(20.dp),
@@ -205,12 +205,15 @@ private fun HeroCard(title: String, subtitle: String?, detail: String, button: S
             Text(title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = Color.White)
             subtitle?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = Color.White) }
             Text(detail, style = MaterialTheme.typography.labelLarge, color = Color.White)
-            Spacer(Modifier.height(6.dp))
-            Button(
-                onClick = onClick, enabled = enabled,
-                colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = HeroStart),
-                modifier = Modifier.fillMaxWidth().height(52.dp),
-            ) { Text(button, fontWeight = FontWeight.Bold) }
+            // Hidden while the check-in sheet is open, so there's only one Start button on screen.
+            if (button != null) {
+                Spacer(Modifier.height(6.dp))
+                Button(
+                    onClick = onClick, enabled = enabled,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = HeroStart),
+                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                ) { Text(button, fontWeight = FontWeight.Bold) }
+            }
         }
     }
 }
@@ -257,8 +260,12 @@ private fun ReadinessCheckInSheet(vm: TodayViewModel, onStarted: () -> Unit) {
         ScaleRow("Muscle soreness", listOf("None", "Mild", "Some", "Quite", "Very"), soreness) { soreness = it; result = null }
         result?.let { r ->
             SectionCard("Today's plan") {
-                Text(r.scale.label, fontWeight = FontWeight.SemiBold)
-                if (r.reasons.isNotEmpty()) Text("Because of: ${r.reasons.joinToString()}.")
+                if (r.scale == com.swoll.app.domain.ReadinessScale.NORMAL) {
+                    Text("Feeling good: full workout today.", fontWeight = FontWeight.SemiBold)
+                } else {
+                    Text("Lighter today: ${r.scale.label.replaceFirstChar { it.lowercase() }}.", fontWeight = FontWeight.SemiBold)
+                    if (r.reasons.isNotEmpty()) Text("Because of ${r.reasons.joinToString()}.")
+                }
             }
         }
         Button(

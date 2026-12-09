@@ -109,7 +109,7 @@ enum class Sex(val label: String) { MALE("Male"), FEMALE("Female") }
 enum class ReadinessScale(val label: String) {
     NORMAL("Full session"),
     REDUCE_SETS("One fewer set per exercise"),
-    REDUCE_LOAD("10% lighter loads"),
+    REDUCE_LOAD("One fewer set and 10% lighter loads"),
 }
 
 @Serializable

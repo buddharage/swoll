@@ -44,6 +44,7 @@ import com.patrykandpatrick.vico.compose.cartesian.CartesianChartHost
 import com.patrykandpatrick.vico.compose.cartesian.axis.HorizontalAxis
 import com.patrykandpatrick.vico.compose.cartesian.axis.VerticalAxis
 import com.patrykandpatrick.vico.compose.cartesian.data.CartesianChartModelProducer
+import com.patrykandpatrick.vico.compose.cartesian.data.CartesianValueFormatter
 import com.patrykandpatrick.vico.compose.cartesian.data.columnSeries
 import com.patrykandpatrick.vico.compose.cartesian.data.lineSeries
 import com.patrykandpatrick.vico.compose.cartesian.layer.rememberColumnCartesianLayer
@@ -76,10 +77,16 @@ data class ProgressState(
     val tracked: List<ExerciseEntity> = emptyList(),
     val selected: ExerciseEntity? = null,
     val strength: List<Double> = emptyList(),
-    val bodyWeight: List<Double> = emptyList(),
+    /** Weigh-ins as (epochDay, weight in the user's units). */
+    val bodyWeight: List<Pair<Long, Double>> = emptyList(),
+    val weightStatus: WeightStatus = WeightStatus.LOADING,
+    val weightError: String? = null,
+    val requestable: Set<String> = emptySet(),
     val recent: List<WorkoutListItem> = emptyList(),
     val message: String? = null,
 )
+
+enum class WeightStatus { LOADING, OK, NO_HEALTH_CONNECT, NO_PERMISSION, NO_DATA, ERROR }
 
 class ProgressViewModel(private val c: AppContainer) : ViewModel() {
     private val _state = MutableStateFlow(ProgressState())
@@ -101,16 +108,35 @@ class ProgressViewModel(private val c: AppContainer) : ViewModel() {
             dates.count { !it.isBefore(start) && it.isBefore(start.plusWeeks(1)) }
         }
         val tracked = c.db.sets().exercisesWithHistory().mapNotNull { lib[it] }.sortedBy { it.name }
-        val weights = c.healthManager.runCatching { readWeightHistory(180) }.getOrDefault(emptyList()).map { kgToUnit(it.kg, units) }
+        val hc = c.healthManager
+        var weightError: String? = null
+        val weightPermission = androidx.health.connect.client.permission.HealthPermission.getReadPermission(androidx.health.connect.client.records.WeightRecord::class)
+        val weights: List<Pair<Long, Double>> = when {
+            !hc.available -> emptyList()
+            weightPermission !in hc.grantedPermissions() -> emptyList()
+            else -> runCatching { hc.readWeightHistory(365) }.onFailure { weightError = it.message ?: it.javaClass.simpleName }.getOrDefault(emptyList())
+                .map { it.time.atZone(zone).toLocalDate().toEpochDay() to kgToUnit(it.kg, units) }
+                // One point per day (the last weigh-in) so the line isn't jagged from repeat readings.
+                .groupBy { it.first }.map { (_, v) -> v.last() }
+        }
+        val weightStatus = when {
+            !hc.available -> WeightStatus.NO_HEALTH_CONNECT
+            weightError != null -> WeightStatus.ERROR
+            weightPermission !in hc.grantedPermissions() -> WeightStatus.NO_PERMISSION
+            weights.isEmpty() -> WeightStatus.NO_DATA
+            else -> WeightStatus.OK
+        }
         _state.update {
             it.copy(
                 units = units, volume = VolumeAnalyzer.weekly(c.workouts.weekSets(), lib),
                 streakWeeks = Streak.weeks(dates, today), workoutsLast8Weeks = perWeek,
                 tracked = tracked, bodyWeight = weights, recent = c.workouts.recent(10),
+                weightStatus = weightStatus, weightError = weightError,
+                requestable = runCatching { hc.requestablePermissions() }.getOrDefault(emptySet()),
             )
         }
         if (perWeek.any { it > 0 }) workoutsChart.runTransaction { columnSeries { series(perWeek) } }
-        if (weights.size >= 2) weightChart.runTransaction { lineSeries { series(weights) } }
+        if (weights.size >= 2) weightChart.runTransaction { lineSeries { series(weights.map { it.first }, weights.map { it.second }) } }
         (_state.value.selected ?: tracked.firstOrNull())?.let { select(it) }
     }
 
@@ -142,10 +168,12 @@ fun ProgressScreen(modifier: Modifier = Modifier) {
     val vm = appViewModel { ProgressViewModel(it) }
     val s by vm.state.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { vm.load() }
+    val permissions = androidx.activity.compose.rememberLauncherForActivityResult(com.swoll.app.health.HealthConnectManager.requestContract()) { vm.load() }
     val unit = if (s.units == Units.LB) "lb" else "kg"
 
     Column(modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Progress", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        BodyWeightCard(s, unit, vm, onGrant = { permissions.launch(s.requestable) })
         SectionCard("Recent workouts") {
             s.message?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary) }
             if (s.recent.isEmpty()) Text("Finished workouts show up here.")
@@ -198,16 +226,50 @@ fun ProgressScreen(modifier: Modifier = Modifier) {
                 } else Text("Needs at least two sessions of this exercise.")
             }
         }
-        SectionCard("Body weight ($unit)") {
-            if (s.bodyWeight.size >= 2) {
-                CartesianChartHost(
-                    rememberCartesianChart(rememberLineCartesianLayer(), startAxis = VerticalAxis.rememberStart(), bottomAxis = HorizontalAxis.rememberBottom()),
-                    vm.weightChart, Modifier.height(180.dp),
-                )
-                Text("Latest: ${"%.1f".format(s.bodyWeight.last())} $unit", style = MaterialTheme.typography.bodySmall)
-            } else Text("Log your weight in Health Connect (or a smart scale app) to see the trend.")
-        }
         Spacer(Modifier.height(96.dp))
+    }
+}
+
+@Composable
+private fun BodyWeightCard(s: ProgressState, unit: String, vm: ProgressViewModel, onGrant: () -> Unit) {
+    val fmt = java.time.format.DateTimeFormatter.ofPattern("d MMM")
+    SectionCard("Body weight ($unit)") {
+        when (s.weightStatus) {
+            WeightStatus.LOADING -> Text("Loading...")
+            WeightStatus.NO_HEALTH_CONNECT -> Text("Health Connect isn't available on this phone, so Swoll can't read your weigh-ins.")
+            WeightStatus.NO_PERMISSION -> {
+                Text("Swoll doesn't have permission to read your weight from Health Connect.")
+                OutlinedButton(onClick = onGrant) { Text("Allow weight access") }
+            }
+            WeightStatus.NO_DATA -> Text(
+                "Health Connect has no weigh-ins from the last year. Google Health and other apps only show up here if they share weight with Health Connect: " +
+                    "open the Health Connect app > App permissions, pick the app with your weight, and allow it to write Weight. " +
+                    "You can check what's there under Health Connect > Data and access > Body measurements > Weight.",
+            )
+            WeightStatus.ERROR -> Text("Couldn't read weight from Health Connect: ${s.weightError}", color = MaterialTheme.colorScheme.error)
+            WeightStatus.OK -> {
+                val (lastDay, last) = s.bodyWeight.last()
+                Text("${"%.1f".format(last)} $unit", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.secondary)
+                val first = s.bodyWeight.first()
+                val change = last - first.second
+                Text(
+                    "Latest ${java.time.LocalDate.ofEpochDay(lastDay).format(fmt)}" +
+                        if (s.bodyWeight.size >= 2) " · ${if (change >= 0) "+" else ""}${"%.1f".format(change)} $unit since ${java.time.LocalDate.ofEpochDay(first.first).format(fmt)}" else "",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                if (s.bodyWeight.size >= 2) {
+                    val dates = CartesianValueFormatter { _, x, _ -> java.time.LocalDate.ofEpochDay(x.toLong()).format(fmt) }
+                    CartesianChartHost(
+                        rememberCartesianChart(
+                            rememberLineCartesianLayer(),
+                            startAxis = VerticalAxis.rememberStart(),
+                            bottomAxis = HorizontalAxis.rememberBottom(valueFormatter = dates),
+                        ),
+                        vm.weightChart, Modifier.height(200.dp),
+                    )
+                } else Text("One more weigh-in and you'll see a trend line.", style = MaterialTheme.typography.bodySmall)
+            }
+        }
     }
 }
 

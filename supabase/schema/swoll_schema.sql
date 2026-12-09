@@ -32,6 +32,8 @@ create table if not exists public.swoll_user_profile (
 alter table public.swoll_user_profile add column if not exists birth_year int;
 alter table public.swoll_user_profile add column if not exists sex text;
 alter table public.swoll_user_profile add column if not exists height_cm double precision;
+-- Added in app 0.5.0.
+alter table public.swoll_user_profile add column if not exists birth_date date;
 
 create table if not exists public.swoll_location_equipment (
   user_id uuid not null default auth.uid() references auth.users (id) on delete cascade,

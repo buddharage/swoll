@@ -80,6 +80,8 @@ class TodayViewModel(private val c: AppContainer) : ViewModel() {
     fun refresh() = viewModelScope.launch {
         c.ready()
         runCatching {
+            // The Bodyweight tab is gone; no-equipment workouts are started through Coach.
+            if (c.profile.get().currentLocation == Location.BODYWEIGHT) c.profile.setLocation(Location.HOME)
             val p = c.profile.get()
             val connected = c.healthManager.available && c.healthManager.connected()
             val recovery = if (connected) c.health.refreshToday() else c.health.today()
@@ -132,11 +134,12 @@ fun TodayScreen(onOpenWorkout: () -> Unit, onOpenOnboarding: () -> Unit, modifie
     LazyColumn(modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { Spacer(Modifier.height(8.dp)) }
         item {
+            val tabs = listOf(Location.GYM, Location.HOME)
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                Location.entries.forEachIndexed { i, loc ->
+                tabs.forEachIndexed { i, loc ->
                     SegmentedButton(
                         selected = s.location == loc, onClick = { vm.setLocation(loc) },
-                        shape = SegmentedButtonDefaults.itemShape(i, Location.entries.size),
+                        shape = SegmentedButtonDefaults.itemShape(i, tabs.size),
                     ) { Text(loc.label) }
                 }
             }

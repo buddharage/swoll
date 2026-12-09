@@ -43,6 +43,9 @@ class HealthRepository(private val db: SwollDatabase, val manager: HealthConnect
     /** Latest body weight from Health Connect summaries, without touching the synced profile. */
     suspend fun latestWeightKg(): Double? = db.recovery().since(LocalDate.now().toEpochDay() - 90).lastOrNull { it.weightKg != null }?.weightKg
 
+    /** Health Connect is the source of truth for weight; the profile value is only a fallback when it has none. */
+    suspend fun currentWeightKg(profileKg: Double?): Double? = latestWeightKg() ?: profileKg
+
     suspend fun recent(days: Long): List<DailyRecoveryEntity> = db.recovery().since(LocalDate.now().toEpochDay() - days)
 }
 

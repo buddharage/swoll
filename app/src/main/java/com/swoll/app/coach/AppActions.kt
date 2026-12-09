@@ -46,8 +46,10 @@ class AppActions(private val c: AppContainer) {
             put("days_per_week", p.daysPerWeek); put("session_minutes", p.sessionMinutes)
             put("injuries", p.injuries); put("units", p.units.name.lowercase())
             put("current_location", p.currentLocation.name)
-            p.bodyWeightKg?.let { put("body_weight", w(it)) }
+            val hcKg = c.health.latestWeightKg()
+            (hcKg ?: p.bodyWeightKg)?.let { put("body_weight", w(it)); put("body_weight_source", if (hcKg != null) "Health Connect" else "entered by user") }
             p.age?.let { put("age", it) }
+            p.birthDate?.let { put("birth_date", it) }
             p.sex?.let { put("sex", it.name) }
             p.heightCm?.let { put(if (p.units == Units.LB) "height_inches" else "height_cm", r1(if (p.units == Units.LB) it / 2.54 else it)) }
             put("onboarded", p.onboarded)
@@ -212,7 +214,8 @@ class AppActions(private val c: AppContainer) {
 
     suspend fun saveProfile(args: ProfileUpdate): JsonElement {
         val lb = (args.units ?: c.profile.get().units) == Units.LB
-        args.age?.let { require(it in 10..100) { "age must be 10 to 100" } }
+        val dob = args.birthDate?.let { d -> requireNotNull(runCatching { java.time.LocalDate.parse(d) }.getOrNull()) { "birth_date must be YYYY-MM-DD" } }
+        dob?.let { require(java.time.Period.between(it, java.time.LocalDate.now()).years in 10..100) { "birth_date gives an age outside 10 to 100" } }
         args.height?.let { require(if (lb) it in 36.0..96.0 else it in 90.0..245.0) { if (lb) "height is in inches (36 to 96), e.g. 70 for 5'10\"" else "height is in cm (90 to 245)" } }
         args.bodyWeight?.let { require(if (lb) it in 50.0..700.0 else it in 20.0..320.0) { "body_weight looks out of range for ${if (lb) "lb" else "kg"}" } }
         val p = c.profile.update { p ->
@@ -222,7 +225,8 @@ class AppActions(private val c: AppContainer) {
                 sessionMinutes = args.sessionMinutes?.coerceIn(10, 180) ?: p.sessionMinutes,
                 injuries = args.injuries ?: p.injuries, units = args.units ?: p.units,
                 bodyWeightKg = args.bodyWeight?.let { unitToKg(it, args.units ?: p.units) } ?: p.bodyWeightKg,
-                birthYear = args.age?.let { java.time.Year.now().value - it } ?: p.birthYear,
+                birthDate = dob?.toString() ?: p.birthDate,
+                birthYear = dob?.year ?: p.birthYear,
                 sex = args.sex ?: p.sex,
                 heightCm = args.height?.let { if ((args.units ?: p.units) == Units.LB) it * 2.54 else it } ?: p.heightCm,
                 onboarded = args.markOnboarded ?: p.onboarded,
@@ -263,7 +267,8 @@ class AppActions(private val c: AppContainer) {
 
     suspend fun startWorkout(location: Location?): JsonElement {
         val loc = location ?: c.profile.get().currentLocation
-        if (location != null) c.profile.setLocation(location)
+        // A no-equipment workout is a one-off; the saved location stays Gym or Home for the Today screen.
+        if (location != null && location != Location.BODYWEIGHT) c.profile.setLocation(location)
         c.workouts.start(loc, com.swoll.app.domain.ReadinessScale.NORMAL, null, null)
         navigate("workout")
         return liveWorkout()
@@ -379,7 +384,8 @@ data class ProfileUpdate(
     val injuries: String? = null,
     val units: Units? = null,
     val bodyWeight: Double? = null,
-    val age: Int? = null,
+    /** YYYY-MM-DD. */
+    val birthDate: String? = null,
     val sex: com.swoll.app.domain.Sex? = null,
     /** Inches when the units are lb, centimetres when kg. */
     val height: Double? = null,

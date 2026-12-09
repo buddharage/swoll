@@ -12,11 +12,11 @@ The first time you open the app you chat with Coach. It asks about your goals, h
 
 You can redo the onboarding chat from Settings, or just ask Coach to change the program later.
 
-Your age, sex, height and current weight live in Settings > About you, and Coach asks for them during onboarding. Coach uses them when it designs your program, and the app uses them for the calorie estimate it saves to Health Connect. You can fill your weight in from Health Connect with one tap, and skip any of them.
+Your date of birth, sex and height live in Settings > About you (height in feet and inches, or cm), and Coach asks for them during onboarding. Your current weight comes from Health Connect, so weigh-ins from Google Health, Fitbit or a smart scale show up on their own; you only type it in if Health Connect has none. Coach uses all of these when it designs your program, and the app uses them for the calorie estimate it saves to Health Connect.
 
-### Gym, home or bodyweight
+### Gym or home
 
-The Today screen has a Gym / Home / Bodyweight toggle, where Bodyweight means no equipment at all (handy when travelling). Every exercise in your program belongs to a movement pattern (squat, hinge, horizontal push, vertical pull and so on), and when you switch location the app swaps each exercise for one of the same pattern that your equipment allows. A barbell bench press at the gym becomes a dumbbell press at home and a push-up with no equipment. The card shows what it was swapped from.
+The Today screen has a Gym / Home toggle. Every exercise in your program belongs to a movement pattern (squat, hinge, horizontal push, vertical pull and so on), and when you switch location the app swaps each exercise for one of the same pattern that your equipment allows. A barbell bench press at the gym becomes a dumbbell press at home. The card shows what it was swapped from. Travelling with no equipment at all? Ask Coach for a no-equipment workout: it swaps everything to bodyweight moves and logs it like any other.
 
 Your history is kept per exercise, so when you go back to the gym your barbell numbers are still there.
 
@@ -70,7 +70,7 @@ The Progress tab shows:
 - weekly sets per muscle group, colour-coded green when you're in the useful range of 6 to 20 sets, amber when under, red when over
 - a strength chart for each lift
 - workouts per week for the last 8 weeks, and your streak
-- your body weight trend from Health Connect
+- your body weight from Health Connect, charted by date with the change over time. If it's empty, the card says why (no permission, or no weigh-ins shared with Health Connect)
 
 ### Tools
 

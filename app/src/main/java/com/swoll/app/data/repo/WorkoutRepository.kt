@@ -341,7 +341,7 @@ class WorkoutRepository(
         val p = profile.get()
         val start = endedAt - minutes * 60_000L
         val kcal = CalorieEstimator.estimate(
-            minutes.toDouble(), p.bodyWeightKg ?: health.latestWeightKg(), p.currentLocation, false,
+            minutes.toDouble(), health.currentWeightKg(p.bodyWeightKg), p.currentLocation, false,
             age = p.age, heightCm = p.heightCm, sex = p.sex, activity = type,
         )
         var s = WorkoutSessionEntity(
@@ -375,7 +375,7 @@ class WorkoutRepository(
         val warmupOnly = sets.none { !it.isWarmup } && s.warmupDone
         val minutes = ((end - s.startedAt) / 60_000.0)
         val kcal = CalorieEstimator.estimate(
-            minutes, p.bodyWeightKg ?: health.latestWeightKg(), s.location, warmupOnly,
+            minutes, health.currentWeightKg(p.bodyWeightKg), s.location, warmupOnly,
             age = p.age, heightCm = p.heightCm, sex = p.sex,
         )
         var finished = s.copy(endedAt = end, activeKcal = kcal.activeKcal, totalKcal = kcal.totalKcal, updatedAt = end)

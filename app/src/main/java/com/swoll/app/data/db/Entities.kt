@@ -65,14 +65,18 @@ data class UserProfileEntity(
     val units: Units = Units.LB,
     val currentLocation: Location = Location.GYM,
     val bodyWeightKg: Double? = null,
+    /** Superseded by [birthDate]; kept for profiles saved by 0.4.0 with only an age. */
     val birthYear: Int? = null,
+    /** ISO date, e.g. 1990-05-17. */
+    val birthDate: String? = null,
     val sex: com.swoll.app.domain.Sex? = null,
     val heightCm: Double? = null,
     val onboarded: Boolean = false,
     val updatedAt: Long = System.currentTimeMillis(),
     val deletedAt: Long? = null,
 ) {
-    val age: Int? get() = birthYear?.let { java.time.Year.now().value - it }
+    val age: Int? get() = birthDate?.let { runCatching { java.time.Period.between(java.time.LocalDate.parse(it), java.time.LocalDate.now()).years }.getOrNull() }
+        ?: birthYear?.let { java.time.Year.now().value - it }
 
     companion object { const val PROFILE_ID = "profile" }
 }

@@ -6,6 +6,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
+import kotlin.math.roundToInt
+import androidx.compose.material3.TextButton
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -67,17 +70,19 @@ class SettingsViewModel(val c: AppContainer) : ViewModel() {
 
     fun setUnits(u: Units) = viewModelScope.launch { c.profile.setUnits(u) }
 
-    /** Latest weight Health Connect has, in kg, for the "use it" shortcut. */
-    val healthWeightKg = MutableStateFlow<Double?>(null)
+    /** Latest Health Connect weigh-in: the source of truth for current weight when it exists. */
+    val healthWeight = MutableStateFlow<com.swoll.app.health.WeightPoint?>(null)
     fun loadHealthWeight() = viewModelScope.launch {
-        healthWeightKg.value = runCatching { c.healthManager.readWeightHistory(90).lastOrNull()?.kg }.getOrNull()
+        healthWeight.value = runCatching { c.healthManager.readWeightHistory(365).lastOrNull() }.getOrNull()
     }
 
-    fun saveBody(weight: Double?, age: Int?, heightCm: Double?, sex: com.swoll.app.domain.Sex?, units: Units) = viewModelScope.launch {
+    /** [weightKg] is only saved when Health Connect has no weight; otherwise the profile keeps its fallback value. */
+    fun saveBody(weightKg: Double?, birthDate: java.time.LocalDate?, heightCm: Double?, sex: com.swoll.app.domain.Sex?) = viewModelScope.launch {
+        val fromHealth = healthWeight.value != null
         c.profile.update { p ->
             p.copy(
-                bodyWeightKg = weight?.let { com.swoll.app.domain.unitToKg(it, units) },
-                birthYear = age?.let { java.time.Year.now().value - it },
+                bodyWeightKg = if (fromHealth) p.bodyWeightKg else weightKg,
+                birthDate = birthDate?.toString(), birthYear = birthDate?.year,
                 heightCm = heightCm, sex = sex,
             )
         }
@@ -231,29 +236,49 @@ private fun UpdateCard(c: AppContainer) {
     }
 }
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 private fun BodyCard(p: UserProfileEntity, vm: SettingsViewModel) {
     val units = p.units
     val lb = units == Units.LB
-    val healthKg by vm.healthWeightKg.collectAsStateWithLifecycle()
+    val unit = if (lb) "lb" else "kg"
+    val health by vm.healthWeight.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { vm.loadHealthWeight() }
     fun num(d: Double?) = d?.let { "%.1f".format(it).removeSuffix(".0") } ?: ""
     var weight by remember(p.bodyWeightKg, units) { mutableStateOf(num(p.bodyWeightKg?.let { com.swoll.app.domain.kgToUnit(it, units) })) }
-    var age by remember(p.birthYear) { mutableStateOf(p.age?.toString() ?: "") }
-    var height by remember(p.heightCm, units) { mutableStateOf(num(p.heightCm?.let { if (lb) it / 2.54 else it })) }
+    var birth by remember(p.birthDate) { mutableStateOf(p.birthDate?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() }) }
+    val totalIn = p.heightCm?.let { (it / 2.54).roundToInt() }
+    var feet by remember(p.heightCm, units) { mutableStateOf(totalIn?.let { (it / 12).toString() } ?: "") }
+    var inches by remember(p.heightCm, units) { mutableStateOf(totalIn?.let { (it % 12).toString() } ?: "") }
+    var cm by remember(p.heightCm, units) { mutableStateOf(num(p.heightCm)) }
     var sex by remember(p.sex) { mutableStateOf(p.sex) }
     var saved by remember { mutableStateOf(false) }
+    var picking by remember { mutableStateOf(false) }
     val numeric = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal)
+    val dateFormat = java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy")
 
     SectionCard("About you") {
         Text("Used to tailor your program and estimate calories. Leave any of these blank.", style = MaterialTheme.typography.bodySmall)
-        OutlinedTextField(weight, { weight = it; saved = false }, label = { Text("Current weight (${if (lb) "lb" else "kg"})") }, singleLine = true, keyboardOptions = numeric, modifier = Modifier.fillMaxWidth())
-        healthKg?.let { kg ->
-            val v = num(com.swoll.app.domain.kgToUnit(kg, units))
-            if (v != weight) OutlinedButton(onClick = { weight = v; saved = false }) { Text("Use $v ${if (lb) "lb" else "kg"} from Health Connect") }
+        val h = health
+        if (h != null) {
+            Text("Current weight", style = MaterialTheme.typography.labelLarge)
+            Text("${num(com.swoll.app.domain.kgToUnit(h.kg, units))} $unit", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.secondary)
+            Text("From Health Connect, ${h.time.atZone(java.time.ZoneId.systemDefault()).toLocalDate().format(dateFormat)}. Log new weigh-ins in Google Health, Fitbit or your scale's app.", style = MaterialTheme.typography.bodySmall)
+        } else {
+            OutlinedTextField(weight, { weight = it; saved = false }, label = { Text("Current weight ($unit)") }, singleLine = true, keyboardOptions = numeric, modifier = Modifier.fillMaxWidth())
+            Text("Connect Health Connect with weight access to fill this in automatically.", style = MaterialTheme.typography.bodySmall)
         }
-        OutlinedTextField(age, { age = it; saved = false }, label = { Text("Age") }, singleLine = true, keyboardOptions = numeric, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(height, { height = it; saved = false }, label = { Text("Height (${if (lb) "inches" else "cm"})") }, singleLine = true, keyboardOptions = numeric, modifier = Modifier.fillMaxWidth())
+        OutlinedButton(onClick = { picking = true }, modifier = Modifier.fillMaxWidth()) {
+            Text(birth?.let { "Born ${it.format(dateFormat)} (age ${java.time.Period.between(it, java.time.LocalDate.now()).years})" } ?: "Set date of birth")
+        }
+        if (lb) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(feet, { feet = it; saved = false }, label = { Text("Height (ft)") }, singleLine = true, keyboardOptions = numeric, modifier = Modifier.weight(1f))
+                OutlinedTextField(inches, { inches = it; saved = false }, label = { Text("(in)") }, singleLine = true, keyboardOptions = numeric, modifier = Modifier.weight(1f))
+            }
+        } else {
+            OutlinedTextField(cm, { cm = it; saved = false }, label = { Text("Height (cm)") }, singleLine = true, keyboardOptions = numeric, modifier = Modifier.fillMaxWidth())
+        }
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
             val options = listOf<com.swoll.app.domain.Sex?>(com.swoll.app.domain.Sex.MALE, com.swoll.app.domain.Sex.FEMALE, null)
             options.forEachIndexed { i, o ->
@@ -261,13 +286,34 @@ private fun BodyCard(p: UserProfileEntity, vm: SettingsViewModel) {
             }
         }
         val w = weight.toDoubleOrNull()?.takeIf { it in (if (lb) 50.0..700.0 else 20.0..320.0) }
-        val a = age.toIntOrNull()?.takeIf { it in 10..100 }
-        val h = height.toDoubleOrNull()?.takeIf { it in (if (lb) 36.0..96.0 else 90.0..245.0) }
-        val invalid = (weight.isNotBlank() && w == null) || (age.isNotBlank() && a == null) || (height.isNotBlank() && h == null)
+        val heightCm: Double? = if (lb) {
+            val f = feet.toIntOrNull(); val i = inches.ifBlank { "0" }.toDoubleOrNull()
+            if (f != null && i != null && i in 0.0..11.99) ((f * 12 + i) * 2.54).takeIf { it in 90.0..245.0 } else null
+        } else cm.toDoubleOrNull()?.takeIf { it in 90.0..245.0 }
+        val heightBlank = if (lb) feet.isBlank() && inches.isBlank() else cm.isBlank()
+        val invalid = (health == null && weight.isNotBlank() && w == null) || (!heightBlank && heightCm == null)
         if (invalid) Text("Check the numbers: one is out of range.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         Button(
-            onClick = { vm.saveBody(w, a, h?.let { if (lb) it * 2.54 else it }, sex, units); saved = true },
+            onClick = { vm.saveBody(w?.let { com.swoll.app.domain.unitToKg(it, units) }, birth, heightCm, sex); saved = true },
             enabled = !invalid,
         ) { Text(if (saved) "Saved" else "Save") }
+    }
+
+    if (picking) {
+        val zone = java.time.ZoneOffset.UTC
+        val state = androidx.compose.material3.rememberDatePickerState(
+            initialSelectedDateMillis = (birth ?: java.time.LocalDate.now().minusYears(30)).atStartOfDay(zone).toInstant().toEpochMilli(),
+            yearRange = (java.time.LocalDate.now().year - 100)..(java.time.LocalDate.now().year - 10),
+        )
+        androidx.compose.material3.DatePickerDialog(
+            onDismissRequest = { picking = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    state.selectedDateMillis?.let { birth = java.time.Instant.ofEpochMilli(it).atZone(zone).toLocalDate(); saved = false }
+                    picking = false
+                }) { Text("OK") }
+            },
+            dismissButton = { TextButton(onClick = { picking = false }) { Text("Cancel") } },
+        ) { androidx.compose.material3.DatePicker(state) }
     }
 }

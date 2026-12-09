@@ -301,16 +301,19 @@ private fun ExerciseCard(e: LiveExercise, units: Units, isCurrent: Boolean, vm: 
                     }
                 }
             }
-            if (!e.complete && !isCurrent) {
-                OutlinedButton(onClick = { vm.select(e.entry.id) }, colors = ButtonDefaults.outlinedButtonColors(contentColor = contentColor)) { Text("Do this next") }
-            }
             if (e.lastTime.any { !it.isWarmup }) {
                 Text(
                     "Last time: " + e.lastTime.filter { !it.isWarmup }.joinToString { setText(it, units, loaded) },
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!e.complete && !isCurrent) {
+                    androidx.compose.material3.AssistChip(
+                        onClick = { vm.select(e.entry.id) }, label = { Text("Do this next", fontWeight = FontWeight.SemiBold) },
+                        colors = androidx.compose.material3.AssistChipDefaults.assistChipColors(labelColor = contentColor),
+                    )
+                }
                 FilterChip(selected = showCues, onClick = { showCues = !showCues }, label = { Text("Form cues") }, colors = chipColors())
                 if (e.exercise.videoUrl != null) FilterChip(selected = false, onClick = { showVideo = true }, label = { Text("Watch video") }, colors = chipColors())
             }
@@ -457,7 +460,7 @@ private fun SetLogger(e: LiveExercise, units: Units, vm: WorkoutViewModel) {
         FilterChip(selected = warmup, onClick = { warmup = !warmup }, label = { Text("Warm-up set") }, colors = chipColors())
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-        if (loaded || (timed && weight > 0)) {
+        if ((loaded && !timed) || (timed && weight > 0)) {
             Stepper(
                 if (units == Units.LB) "lb" else "kg", weight.fmt(), onMinus = { weight = (weight - step).coerceAtLeast(0.0) }, onPlus = { weight += step },
                 onEntered = { weight = it.coerceAtMost(MAX_WEIGHT[units]!!) }, decimals = true,

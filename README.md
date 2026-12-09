@@ -12,7 +12,7 @@ The first time you open the app you chat with Coach. It asks about your goals, h
 
 You can redo the onboarding chat from Settings, or just ask Coach to change the program later.
 
-Your date of birth, sex and height live in Settings > About you (height in feet and inches, or cm), and Coach asks for them during onboarding. Your current weight comes from Health Connect, so weigh-ins from Google Health, Fitbit or a smart scale show up on their own; you only type it in if Health Connect has none. Coach uses all of these when it designs your program, and the app uses them for the calorie estimate it saves to Health Connect.
+Your date of birth, sex and height live in Settings > About you (height in feet and inches, or cm), and Coach asks for them during onboarding. Your current weight comes from Health Connect, so weigh-ins from Google Health, Fitbit or a smart scale show up on their own; you only type it in if Health Connect has none. Progress shows your BMI from that weight and your height, and body fat when your scale records it. Coach uses all of these when it designs your program, and the app uses them for the calorie estimate it saves to Health Connect.
 
 ### Gym or home
 

@@ -89,6 +89,10 @@ data class ProgressState(
     val bodyWeight: List<Pair<Long, Double>> = emptyList(),
     val weightStatus: WeightStatus = WeightStatus.LOADING,
     val weightError: String? = null,
+    val bmi: Double? = null,
+    /** Newest Health Connect body fat as (epochDay, percent). */
+    val bodyFat: Pair<Long, Double>? = null,
+    val bodyFatAllowed: Boolean = false,
     val requestable: Set<String> = emptySet(),
     val recent: List<WorkoutListItem> = emptyList(),
     val message: String? = null,
@@ -115,7 +119,8 @@ class ProgressViewModel(val c: AppContainer) : ViewModel() {
     fun load() = viewModelScope.launch {
         c.ready()
         val zone = ZoneId.systemDefault()
-        val units = c.profile.get().units
+        val profile = c.profile.get()
+        val units = profile.units
         val lib = c.workouts.library()
         val today = LocalDate.now()
         val sessions = c.workouts.sessionsSince(0)
@@ -143,6 +148,10 @@ class ProgressViewModel(val c: AppContainer) : ViewModel() {
             weights.isEmpty() -> WeightStatus.NO_DATA
             else -> WeightStatus.OK
         }
+        val bodyFatPermission = androidx.health.connect.client.permission.HealthPermission.getReadPermission(androidx.health.connect.client.records.BodyFatRecord::class)
+        val bodyFatAllowed = hc.available && bodyFatPermission in hc.grantedPermissions()
+        val bodyFat = runCatching { hc.latestBodyFat() }.getOrNull()?.let { (t, pct) -> t.atZone(zone).toLocalDate().toEpochDay() to pct }
+        val bmi = com.swoll.app.domain.Bmi.of(c.health.currentWeightKg(profile.bodyWeightKg), profile.heightCm)
         val recent = c.workouts.recent(if (_state.value.showAll) Int.MAX_VALUE else RECENT)
         val strengthNow = c.workouts.strength()
         val trend = if (strengthNow.report == null) emptyList() else (11 downTo 0).mapNotNull { w ->
@@ -156,6 +165,7 @@ class ProgressViewModel(val c: AppContainer) : ViewModel() {
                 streakWeeks = Streak.weeks(dates, today), workoutsLast8Weeks = perWeek,
                 tracked = tracked, bodyWeight = weights, recent = recent,
                 weightStatus = weightStatus, weightError = weightError,
+                bmi = bmi, bodyFat = bodyFat, bodyFatAllowed = bodyFatAllowed,
                 requestable = runCatching { hc.requestablePermissions() }.getOrDefault(emptySet()),
                 strengthScore = strengthNow, strengthTrend = trend,
             )
@@ -366,6 +376,21 @@ private fun BodyWeightCard(s: ProgressState, unit: String, vm: ProgressViewModel
                         vm.weightChart, Modifier.height(200.dp),
                     )
                 } else Text("One more weigh-in and you'll see a trend line.", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+            Column {
+                Text("BMI", style = MaterialTheme.typography.labelLarge)
+                Text(s.bmi?.let { "%.1f".format(it) } ?: "Add height in Settings", fontWeight = FontWeight.Bold)
+            }
+            Column {
+                Text("Body fat", style = MaterialTheme.typography.labelLarge)
+                val fat = s.bodyFat
+                when {
+                    fat != null -> Text("${"%.1f".format(fat.second)}% · ${java.time.LocalDate.ofEpochDay(fat.first).format(fmt)}", fontWeight = FontWeight.Bold)
+                    s.bodyFatAllowed -> Text("No readings yet", style = MaterialTheme.typography.bodySmall)
+                    s.weightStatus != WeightStatus.NO_HEALTH_CONNECT -> TextButton(onClick = onGrant) { Text("Allow body fat access") }
+                }
             }
         }
     }

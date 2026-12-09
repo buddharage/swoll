@@ -8,6 +8,7 @@ import androidx.health.connect.client.PermissionController
 import androidx.health.connect.client.aggregate.AggregateMetric
 import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.ActiveCaloriesBurnedRecord
+import androidx.health.connect.client.records.BodyFatRecord
 import androidx.health.connect.client.records.ExerciseSessionRecord
 import androidx.health.connect.client.records.HeartRateRecord
 import androidx.health.connect.client.records.HeartRateVariabilityRmssdRecord
@@ -127,6 +128,14 @@ class HealthConnectManager(private val clientProvider: () -> HealthConnectClient
     private suspend fun <T : Any> aggregateOrNull(c: HealthConnectClient, metric: AggregateMetric<T>, range: TimeRangeFilter): T? =
         runCatching { c.aggregate(AggregateRequest(setOf(metric), range))[metric] }.getOrNull()
 
+    /** Newest body fat reading from the last year as (time, percent); null without permission or readings. */
+    suspend fun latestBodyFat(days: Long = 365, now: Instant = Instant.now()): Pair<Instant, Double>? {
+        val c = client ?: return null
+        if (HealthPermission.getReadPermission(BodyFatRecord::class) !in grantedPermissions()) return null
+        return c.readRecords(ReadRecordsRequest(BodyFatRecord::class, TimeRangeFilter.between(now.minus(Duration.ofDays(days)), now)))
+            .records.maxByOrNull { it.time }?.let { it.time to it.percentage.value }
+    }
+
     suspend fun readWeightHistory(days: Long, now: Instant = Instant.now()): List<WeightPoint> {
         val c = client ?: return emptyList()
         if (HealthPermission.getReadPermission(WeightRecord::class) !in grantedPermissions()) return emptyList()
@@ -181,7 +190,7 @@ class HealthConnectManager(private val clientProvider: () -> HealthConnectClient
 
         val READ_TYPES: List<KClass<out Record>> = listOf(
             SleepSessionRecord::class, RestingHeartRateRecord::class, HeartRateVariabilityRmssdRecord::class,
-            HeartRateRecord::class, StepsRecord::class, WeightRecord::class,
+            HeartRateRecord::class, StepsRecord::class, WeightRecord::class, BodyFatRecord::class,
         )
         val WRITE_TYPES: List<KClass<out Record>> = listOf(
             ExerciseSessionRecord::class, ActiveCaloriesBurnedRecord::class, TotalCaloriesBurnedRecord::class,

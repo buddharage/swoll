@@ -33,7 +33,7 @@ class PermissionsRationaleActivity : ComponentActivity() {
     }
 
     companion object {
-        const val PRIVACY_POLICY = """Swoll reads sleep, resting heart rate, heart rate variability, heart rate, steps and body weight to judge how recovered you are before a workout and to chart your body weight.
+        const val PRIVACY_POLICY = """Swoll reads sleep, resting heart rate, heart rate variability, heart rate, steps, body weight and body fat to judge how recovered you are before a workout and to show your body weight, BMI and body fat on the Progress screen. Body fat stays on this phone.
 
 Swoll writes each finished workout as an exercise session with active and total calories, so it shows up alongside your other activity.
 

@@ -102,13 +102,9 @@ Sync backs your training data up to a Supabase project, so a reinstall or a new 
 1. In your Supabase project's SQL editor, run `supabase/schema/swoll_schema.sql`, then `supabase/schema/swoll_exercise_seed.sql`. Both only create or update tables prefixed `swoll_`, and row-level security keeps each user's rows private.
 2. In the app, open Settings > Cloud sync. Enter the project URL and the publishable key and tap "Save and test", then create an account or sign in, and tap Sync now. After that it syncs when the app opens and after each workout. Your API key and Coach chat history are never synced.
 
-### MCP server (unfinished)
+### MCP server
 
-`supabase/functions/mcp` is an MCP server that would let Claude or Gemini read and edit your synced training data from their own apps. It's deployed, but sign-in isn't set up, so no client can connect yet. To finish it:
-
-- in Authentication, turn on the OAuth server with dynamic client registration
-- switch the project to asymmetric JWT signing keys
-- fill in the publishable key in `supabase/consent/index.html` and host it at `<Site URL>/oauth/consent`
+`supabase/functions/mcp` is an MCP server that lets Claude or Gemini read and edit your synced training data from their own apps. Sign-in uses the Supabase OAuth server (with dynamic client registration) on the `thai-db` project. Its consent screen is `docs/oauth/consent.html`, which GitHub Pages serves at `https://buddharage.github.io/swoll/oauth/consent`, the project's Site URL plus `/oauth/consent`.
 
 Deploy with `supabase functions deploy mcp --project-ref <ref> --no-verify-jwt --use-api`. Don't run `supabase config push`, which would overwrite the shared project's settings. Once it's live, add `https://<ref>.supabase.co/functions/v1/mcp` in Claude under Settings > Connectors > Add custom connector. For Gemini CLI, add `{"mcpServers": {"swoll": {"httpUrl": "<same URL>"}}}` to `settings.json` and run `/mcp auth swoll`.
 

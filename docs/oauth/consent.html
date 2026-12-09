@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <!--
   OAuth consent screen for the Swoll MCP server. Supabase Auth sends MCP clients (Claude, Gemini CLI) here as
-  <Site URL>/oauth/consent?authorization_id=...  Host this file at that path. The URL and publishable key below
+  https://buddharage.github.io/swoll/oauth/consent?authorization_id=...  GitHub Pages serves it from docs/. The URL and publishable key below
   are public values (the same ones the app uses); row-level security protects the data.
 -->
 <html lang="en">
@@ -41,7 +41,7 @@
     import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.120.0'
 
     const SUPABASE_URL = 'https://fpcjaupdzamjuvkvqdgz.supabase.co'
-    const SUPABASE_PUBLISHABLE_KEY = '__SUPABASE_PUBLISHABLE_KEY__'
+    const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_U5a0hll9NdCmLxMLTXAJmA_L9CL-zAQ'
 
     const supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY)
     const $ = (id) => document.getElementById(id)

@@ -94,7 +94,7 @@ Sync backs your training data up to a Supabase project, so a reinstall or a new 
 ### Cloud sync
 
 1. In your Supabase project's SQL editor, run `supabase/schema/swoll_schema.sql`, then `supabase/schema/swoll_exercise_seed.sql`. Both only create or update tables prefixed `swoll_`, and row-level security keeps each user's rows private.
-2. In the app, open Settings > Cloud sync. Enter the project URL and the publishable key, tap Save, then create an account or sign in, and tap Sync now. After that it syncs when the app opens and after each workout. Your API key and Coach chat history are never synced.
+2. In the app, open Settings > Cloud sync. Enter the project URL and the publishable key and tap "Save and test", then create an account or sign in, and tap Sync now. After that it syncs when the app opens and after each workout. Your API key and Coach chat history are never synced.
 
 ### MCP server (unfinished)
 

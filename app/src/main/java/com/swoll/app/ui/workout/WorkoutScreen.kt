@@ -40,7 +40,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -102,6 +101,7 @@ fun WorkoutScreen(onFinished: () -> Unit, onExit: () -> Unit, modifier: Modifier
     val doneSets = session.exercises.sumOf { minOf(it.workingDone, it.entry.targetSets) }
     val loggedAnything = session.exercises.any { it.sets.isNotEmpty() } || session.session.warmupDone
     val allDone = session.exercises.all { it.complete }
+    val active = session.current
 
     LazyColumn(modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
@@ -151,7 +151,7 @@ fun WorkoutScreen(onFinished: () -> Unit, onExit: () -> Unit, modifier: Modifier
             }
         }
         items(session.exercises, key = { it.entry.id }) { e ->
-            ExerciseCard(e, units, isCurrent = session.current?.entry?.id == e.entry.id, vm)
+            ExerciseCard(e, units, isCurrent = active?.entry?.id == e.entry.id, vm)
         }
         item { Spacer(Modifier.height(96.dp)) }
     }
@@ -220,6 +220,9 @@ private fun ExerciseCard(e: LiveExercise, units: Units, isCurrent: Boolean, vm: 
     var showCues by remember(e.entry.id) { mutableStateOf(false) }
     var showVideo by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<SetLogEntity?>(null) }
+    var menuOpen by remember { mutableStateOf(false) }
+    var swapping by remember { mutableStateOf(false) }
+    var skipping by remember { mutableStateOf(false) }
     val loaded = Loading.isLoaded(e.exercise.loadType)
     val scheme = MaterialTheme.colorScheme
     val (container, content) = when {
@@ -234,13 +237,28 @@ private fun ExerciseCard(e: LiveExercise, units: Units, isCurrent: Boolean, vm: 
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
+                val pick = if (!e.complete && !isCurrent) Modifier.clickable(onClickLabel = "Log this exercise next") { vm.select(e.entry.id) } else Modifier
+                Column(Modifier.weight(1f).then(pick)) {
                     Text(e.exercise.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                     val weight = e.entry.targetWeightKg?.takeIf { loaded && it > 0 }?.let { " @ ${Loading.display(it, units)}" } ?: ""
                     val unit = if (e.exercise.loadType == LoadType.TIMED) "s" else ""
                     Text("${e.workingDone}/${e.entry.targetSets} sets  ·  ${e.entry.repLow}-${e.entry.repHigh}$unit$weight")
                 }
                 if (e.complete) Text("Done ✓", fontWeight = FontWeight.Bold)
+                if (!e.complete) Box {
+                    IconButton(onClick = { menuOpen = true }) { Icon(Icons.Default.MoreVert, "More actions for ${e.exercise.name}") }
+                    DropdownMenu(menuOpen, onDismissRequest = { menuOpen = false }) {
+                        if (!isCurrent) DropdownMenuItem(text = { Text("Do this one now") }, onClick = { menuOpen = false; vm.select(e.entry.id) })
+                        DropdownMenuItem(text = { Text("Swap exercise") }, onClick = { menuOpen = false; swapping = true })
+                        DropdownMenuItem(
+                            text = { Text(if (e.workingDone == 0 && e.sets.isEmpty()) "Skip this exercise" else "Skip remaining sets") },
+                            onClick = { menuOpen = false; skipping = true },
+                        )
+                    }
+                }
+            }
+            if (!e.complete && !isCurrent) {
+                Text("Tap the name to do this one next", style = MaterialTheme.typography.labelSmall)
             }
             if (e.lastTime.any { !it.isWarmup }) {
                 Text(
@@ -253,6 +271,12 @@ private fun ExerciseCard(e: LiveExercise, units: Units, isCurrent: Boolean, vm: 
                 if (e.exercise.videoUrl != null) FilterChip(selected = false, onClick = { showVideo = true }, label = { Text("Watch video") }, colors = chipColors())
             }
             if (showCues) FormCues(e)
+            if (e.warmups.isNotEmpty() && e.workingDone == 0 && loaded) {
+                Text(
+                    "Warm-up ramp: " + e.warmups.joinToString("  →  ") { "${Loading.display(it.weightKg, units)} × ${it.reps}" },
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
             e.sets.forEach { set ->
                 Text(
                     (if (set.isWarmup) "Warm-up: " else "Set ${set.setIndex + 1}: ") + setText(set, units, loaded) + (set.rpe?.let { "  ·  RPE $it" } ?: ""),
@@ -286,7 +310,56 @@ private fun ExerciseCard(e: LiveExercise, units: Units, isCurrent: Boolean, vm: 
             }
         },
     )
-    editing?.let { set -> EditSetDialog(set, units, loaded, onDismiss = { editing = null }, vm = vm) }
+    editing?.let { set ->
+        EditSetDialog(
+            set, units, e.exercise.loadType, onDismiss = { editing = null },
+            onSave = { kg, reps, rpe, warm -> vm.editSet(set.id, kg, reps, rpe, warm) },
+            onDelete = { vm.deleteSet(set.id) },
+        )
+    }
+    if (swapping) SwapDialog(e, vm, onDismiss = { swapping = false })
+    if (skipping) AlertDialog(
+        onDismissRequest = { skipping = false },
+        title = { Text(if (e.sets.isEmpty()) "Skip ${e.exercise.name}?" else "Skip the rest of ${e.exercise.name}?") },
+        text = {
+            Text(
+                if (e.sets.isEmpty()) "It's taken out of today's workout."
+                else "You keep the ${e.workingDone} set${if (e.workingDone == 1) "" else "s"} you've done; the rest are dropped. Weight only goes up next time if you finish every set.",
+            )
+        },
+        confirmButton = { TextButton(onClick = { skipping = false; vm.skip(e) }) { Text("Skip") } },
+        dismissButton = { TextButton(onClick = { skipping = false }) { Text("Keep it") } },
+    )
+}
+
+@Composable
+private fun SwapDialog(e: LiveExercise, vm: WorkoutViewModel, onDismiss: () -> Unit) {
+    var jointFriendly by remember { mutableStateOf(false) }
+    val options by androidx.compose.runtime.produceState<List<com.swoll.app.data.db.ExerciseEntity>?>(null, jointFriendly) {
+        value = vm.alternatives(e, jointFriendly)
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Swap ${e.exercise.name}") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                FilterChip(selected = jointFriendly, onClick = { jointFriendly = !jointFriendly }, label = { Text("Joint-friendly only") })
+                when (val list = options) {
+                    null -> Text("Finding options...")
+                    emptyList<com.swoll.app.data.db.ExerciseEntity>() -> Text("Nothing in the library fits your equipment here. Ask Coach for ideas.")
+                    else -> list.take(8).forEach { alt ->
+                        Text(
+                            alt.name + if (alt.jointFriendly) "  ·  joint-friendly" else "",
+                            modifier = Modifier.fillMaxWidth().clickable { vm.swap(e, alt.id); onDismiss() }.padding(vertical = 10.dp),
+                        )
+                    }
+                }
+                if (e.workingDone > 0) Text("Sets you've done stay with ${e.exercise.name}; the rest move to the new exercise.", style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 @Composable
@@ -318,7 +391,8 @@ private fun SetLogger(e: LiveExercise, units: Units, vm: WorkoutViewModel) {
     var weight by remember(e.entry.id, key) { mutableDoubleStateOf(kgToUnit(prefill.weightKg, units).roundTo(step)) }
     var reps by remember(e.entry.id, key) { mutableIntStateOf(prefill.reps) }
     var warmup by remember(e.entry.id, key) { mutableStateOf(prefill.isWarmup) }
-    var rpe by remember(e.entry.id, key) { mutableFloatStateOf(7f) }
+    // Unrated until touched, so an untouched slider doesn't log a 7 nobody chose.
+    var rpe by remember(e.entry.id, key) { mutableStateOf<Float?>(null) }
     val timed = e.exercise.loadType == LoadType.TIMED
 
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -326,18 +400,36 @@ private fun SetLogger(e: LiveExercise, units: Units, vm: WorkoutViewModel) {
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
         if (loaded || (timed && weight > 0)) {
-            Stepper(if (units == Units.LB) "lb" else "kg", weight.fmt(), onMinus = { weight = (weight - step).coerceAtLeast(0.0) }, onPlus = { weight += step })
+            Stepper(
+                if (units == Units.LB) "lb" else "kg", weight.fmt(), onMinus = { weight = (weight - step).coerceAtLeast(0.0) }, onPlus = { weight += step },
+                onEntered = { weight = it.coerceAtMost(MAX_WEIGHT[units]!!) }, decimals = true,
+            )
         }
-        Stepper(if (timed) "seconds" else "reps", reps.toString(), onMinus = { reps = (reps - if (timed) 5 else 1).coerceAtLeast(0) }, onPlus = { reps += if (timed) 5 else 1 })
+        Stepper(
+            if (timed) "seconds" else "reps", reps.toString(), onMinus = { reps = (reps - if (timed) 5 else 1).coerceAtLeast(0) }, onPlus = { reps += if (timed) 5 else 1 },
+            onEntered = { reps = it.toInt().coerceAtMost(500) },
+        )
     }
-    if (!warmup) {
-        Text("Effort (RPE): ${rpe.roundToInt()}/10  ·  ${rpeHint(rpe.roundToInt())}", style = MaterialTheme.typography.bodySmall)
-        Slider(value = rpe, onValueChange = { rpe = it }, valueRange = 1f..10f, steps = 8)
-    }
+    if (!warmup) RpeSlider(rpe) { rpe = it }
     Button(
-        onClick = { vm.logSet(e, unitToKg(weight, units), reps, if (warmup) null else rpe.roundToInt(), warmup) },
+        onClick = { vm.logSet(e, unitToKg(weight, units), reps, if (warmup) null else rpe?.roundToInt(), warmup) },
         modifier = Modifier.fillMaxWidth().height(56.dp),
     ) { Text(if (warmup) "Log warm-up set" else "Log set ${e.workingDone + 1}") }
+}
+
+private val MAX_WEIGHT = mapOf(Units.LB to 2000.0, Units.KG to 1000.0)
+
+@Composable
+private fun RpeSlider(rpe: Float?, onChange: (Float?) -> Unit) {
+    if (rpe == null) {
+        TextButton(onClick = { onChange(7f) }) { Text("Rate effort (optional)") }
+        return
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("Effort (RPE): ${rpe.roundToInt()}/10  ·  ${rpeHint(rpe.roundToInt())}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+        TextButton(onClick = { onChange(null) }) { Text("Clear") }
+    }
+    Slider(value = rpe, onValueChange = { onChange(it) }, valueRange = 1f..10f, steps = 8)
 }
 
 /** Unselected chip labels follow the card's text colour, which is paired with its background. */
@@ -354,22 +446,46 @@ private fun rpeHint(rpe: Int) = when {
     else -> "easy, lots left"
 }
 
+/** Edits a logged set. Delete asks again before it runs; Cancel is the dismiss button. */
 @Composable
-private fun EditSetDialog(set: SetLogEntity, units: Units, loaded: Boolean, onDismiss: () -> Unit, vm: WorkoutViewModel) {
-    val step = if (units == Units.LB) 5.0 else 2.5
+internal fun EditSetDialog(
+    set: SetLogEntity, units: Units, loadType: LoadType, onDismiss: () -> Unit,
+    onSave: (weightKg: Double, reps: Int, rpe: Int?, isWarmup: Boolean) -> Unit,
+    onDelete: () -> Unit,
+) {
+    val loaded = Loading.isLoaded(loadType)
+    val step = Loading.increment(loadType, units).takeIf { it > 0 } ?: if (units == Units.LB) 5.0 else 2.0
     var weight by remember { mutableDoubleStateOf(kgToUnit(set.weightKg, units).roundTo(0.5)) }
     var reps by remember { mutableIntStateOf(set.reps) }
+    var warmup by remember { mutableStateOf(set.isWarmup) }
+    var rpe by remember { mutableStateOf(set.rpe?.toFloat()) }
+    var confirmDelete by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Edit set") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (loaded) Stepper(if (units == Units.LB) "lb" else "kg", weight.fmt(), { weight = (weight - step).coerceAtLeast(0.0) }, { weight += step })
-                Stepper("reps", reps.toString(), { reps = (reps - 1).coerceAtLeast(0) }, { reps += 1 })
+                if (loaded) Stepper(
+                    if (units == Units.LB) "lb" else "kg", weight.fmt(), { weight = (weight - step).coerceAtLeast(0.0) }, { weight += step },
+                    onEntered = { weight = it.coerceAtMost(MAX_WEIGHT[units]!!) }, decimals = true,
+                )
+                Stepper("reps", reps.toString(), { reps = (reps - 1).coerceAtLeast(0) }, { reps += 1 }, onEntered = { reps = it.toInt().coerceAtMost(500) })
+                FilterChip(selected = warmup, onClick = { warmup = !warmup }, label = { Text("Warm-up set") })
+                if (!warmup) RpeSlider(rpe) { rpe = it }
+                TextButton(onClick = { confirmDelete = true }) { Text("Delete this set", color = MaterialTheme.colorScheme.error) }
             }
         },
-        confirmButton = { TextButton(onClick = { vm.editSet(set.id, unitToKg(weight, units), reps, set.rpe); onDismiss() }) { Text("Save") } },
-        dismissButton = { TextButton(onClick = { vm.deleteSet(set.id); onDismiss() }) { Text("Delete set") } },
+        confirmButton = {
+            TextButton(onClick = { onSave(unitToKg(weight, units), reps, if (warmup) null else rpe?.roundToInt(), warmup); onDismiss() }) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+    if (confirmDelete) AlertDialog(
+        onDismissRequest = { confirmDelete = false },
+        title = { Text("Delete this set?") },
+        text = { Text("It's removed from this workout and your history.") },
+        confirmButton = { TextButton(onClick = { confirmDelete = false; onDelete(); onDismiss() }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Keep it") } },
     )
 }
 

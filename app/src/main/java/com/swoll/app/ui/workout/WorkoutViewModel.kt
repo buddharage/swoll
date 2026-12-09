@@ -21,6 +21,21 @@ class WorkoutViewModel(private val c: AppContainer) : ViewModel() {
     val units: StateFlow<Units> = c.profile.observe().map { it.units }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), Units.LB)
     val message = MutableStateFlow<String?>(null)
     val customWarmup = MutableStateFlow<String?>(null)
+
+    fun select(id: String) = c.workouts.focus(id)
+
+    suspend fun alternatives(e: LiveExercise, jointFriendly: Boolean) =
+        runCatching { c.workouts.alternatives(e.entry.id, jointFriendly, emptySet()) }.getOrDefault(emptyList())
+
+    fun swap(e: LiveExercise, exerciseId: String) = viewModelScope.launch {
+        runCatching { c.workouts.swap(e.entry.id, exerciseId) }
+            .onSuccess { c.workouts.focus(it.id) }
+            .onFailure { message.value = it.message }
+    }
+
+    fun skip(e: LiveExercise) = viewModelScope.launch {
+        runCatching { c.workouts.skipRemaining(e.entry.id) }.onFailure { message.value = it.message }
+    }
     val hasCoach: Boolean get() = c.apiKeys.hasKey
 
     fun askCoachWarmup() = viewModelScope.launch {
@@ -43,8 +58,8 @@ class WorkoutViewModel(private val c: AppContainer) : ViewModel() {
             .onFailure { message.value = it.message }
     }
 
-    fun editSet(id: String, weightKg: Double, reps: Int, rpe: Int?) = viewModelScope.launch {
-        runCatching { c.workouts.editSet(id, weightKg, reps, rpe) }.onFailure { message.value = it.message }
+    fun editSet(id: String, weightKg: Double, reps: Int, rpe: Int?, isWarmup: Boolean) = viewModelScope.launch {
+        runCatching { c.workouts.editSet(id, weightKg, reps, rpe, isWarmup, clearRpe = rpe == null) }.onFailure { message.value = it.message }
     }
 
     fun deleteSet(id: String) = viewModelScope.launch { c.workouts.deleteSet(id) }

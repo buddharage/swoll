@@ -20,9 +20,13 @@ The Today screen has a Gym / Home toggle. Every exercise in your program belongs
 
 Your history is kept per exercise, so when you go back to the gym your barbell numbers are still there.
 
+### Picking a day
+
+Today shows your program's days with the next one in rotation marked "up next". Tap another day to do that one instead.
+
 ### Readiness check-in
 
-Before each workout there's a quick check-in: how's your energy, how sore are you. If you've connected Health Connect, it also looks at last night's sleep, resting heart rate and HRV. If the signals are bad, the workout drops a set per exercise, or a set plus some weight, and it tells you why.
+Before each workout there's a quick check-in: how's your energy, how sore are you. If you're good to go, the workout starts straight away. If you've connected Health Connect, it also looks at last night's sleep, resting heart rate and HRV. If the signals are bad, the workout drops a set per exercise, or a set plus some weight, and it tells you why.
 
 ### Coached workouts
 
@@ -33,13 +37,15 @@ Each workout starts with a five-minute warm-up matched to the day's movements. E
 - warm-up sets ramping up to your working weight on the big lifts
 - your sets, prefilled from last time
 
-Logging a set is one tap. Adjust weight and reps with the +/- buttons and rate how hard it felt (RPE 1 to 10) if you want to. Weights move up on their own: once you hit the top of the rep range on every set, the next session adds weight (double progression).
+Logging a set is one tap. Adjust weight and reps with the +/- buttons, or tap the number to type it, and rate how hard it felt (RPE 1 to 10) if you want to. Tap a logged set to fix it. Weights move up on their own: once you hit the top of the rep range on every set, the next session adds weight (double progression). If a lift stays at the same weight for three full sessions without adding a rep, the next session drops it about 10% so you can build back up, and Today says why.
+
+Exercises don't have to go in order. Tap another exercise's name to do it next, or use its menu to swap it for something your equipment allows (joint-friendly only, if you like) or skip it.
 
 Short on time or energy? Tap End early: the sets you've logged are saved and count, and the rest are skipped. Weight only goes up next time on lifts where you finished every set. If you'd rather the session not count at all, use the menu and Abandon workout, which throws away everything logged in it.
 
 ### Classes
 
-Did a yoga or spin class? Tap "Log a class" on Today, pick the type and how long it was, or just tell Coach. Classes count toward your streak and workouts per week, appear in your recent workouts, and are saved to Health Connect as that activity with an estimated calorie burn. Yoga, cycling, pilates, HIIT, running, walking, swimming, dance and boxing are built in, plus Other.
+Did a yoga or spin class? Tap "Log a class" on Today, pick the type, how long it was and which day in the last week, or just tell Coach. Classes count toward your streak and workouts per week, appear in your recent workouts, and are saved to Health Connect as that activity with an estimated calorie burn. Yoga, cycling, pilates, HIIT, running, walking, swimming, dance and boxing are built in, plus Other.
 
 ### Rest timer
 
@@ -47,7 +53,7 @@ Finishing a working set starts a rest timer: 150 seconds for big compound lifts,
 
 ### Workout summary
 
-When you finish, you get the total weight lifted, any personal records, the muscles you trained and one tip for next time. The workout is saved to Health Connect with an estimated calorie burn, so it shows up in Google Fit, Fitbit or whatever else reads from Health Connect.
+When you finish, you get the total weight lifted, any personal records, the muscles you trained, every set you logged and one tip for next time. The workout is saved to Health Connect with an estimated calorie burn, so it shows up in Google Fit, Fitbit or whatever else reads from Health Connect.
 
 ### Coach
 
@@ -66,9 +72,9 @@ Coach also answers general questions about training, recovery, and why your prog
 
 The Progress tab shows:
 
-- your recent workouts, each with a delete button that also removes it from your charts and Health Connect
+- your recent workouts (tap one to see and fix its sets, or "Show all workouts"), each with a delete button that also removes it from your charts and Health Connect
 - weekly sets per muscle group, colour-coded green when you're in the useful range of 6 to 20 sets, amber when under, red when over
-- a strength chart for each lift
+- a strength chart for each lift by date, as your heaviest set or your estimated one-rep max
 - workouts per week for the last 8 weeks, and your streak
 - your body weight from Health Connect, charted by date with the change over time. If it's empty, the card says why (no permission, or no weigh-ins shared with Health Connect)
 

@@ -32,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.withStyle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -79,18 +80,19 @@ class CoachViewModel(private val c: AppContainer, private val conversation: Stri
     }
 }
 
+/** Chip label to the message it sends. */
 val WORKOUT_PROMPTS = listOf(
-    "Something pinches or feels awkward. Give me a joint-friendly alternative.",
-    "This machine or bench is taken. Swap using what's open.",
-    "I only have 20 minutes left. Compress the rest of today's workout.",
-    "Check my form cues for this lift.",
+    "Pinches" to "Something pinches or feels awkward. Give me a joint-friendly alternative.",
+    "Machine taken" to "This machine or bench is taken. Swap using what's open.",
+    "20 min left" to "I only have 20 minutes left. Compress the rest of today's workout.",
+    "Form check" to "Check my form cues for this lift.",
 )
 
 @Composable
 fun CoachChat(
     conversation: String,
     screen: String,
-    quickPrompts: List<String>,
+    quickPrompts: List<Pair<String, String>>,
     onNeedKey: () -> Unit,
     modifier: Modifier = Modifier,
     opener: String? = null,
@@ -139,7 +141,7 @@ fun CoachChat(
         }
         if (quickPrompts.isNotEmpty()) {
             LazyRow(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                items(quickPrompts) { p -> AssistChip(onClick = { vm.send(p, screen) }, enabled = !busy, label = { Text(p.substringBefore('.'), maxLines = 1) }) }
+                items(quickPrompts) { (label, text) -> AssistChip(onClick = { vm.send(text, screen) }, enabled = !busy, label = { Text(label, maxLines = 1) }) }
             }
         }
         Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -159,11 +161,39 @@ private fun Bubble(line: ChatLine) {
     val (bg, fg) = if (line.fromUser) colors.primary to colors.onPrimary else colors.surfaceVariant to colors.onSurfaceVariant
     Box(Modifier.fillMaxWidth(), contentAlignment = if (line.fromUser) Alignment.CenterEnd else Alignment.CenterStart) {
         Text(
-            line.text,
+            if (line.fromUser) androidx.compose.ui.text.AnnotatedString(line.text) else renderMarkdown(line.text),
             color = fg,
             modifier = Modifier.widthIn(max = 320.dp)
                 .background(bg, RoundedCornerShape(14.dp))
                 .padding(12.dp),
         )
+    }
+}
+
+/**
+ * The few markdown pieces Coach uses on a phone: bold, italics, headings and bullets.
+ * Anything else shows as written.
+ */
+internal fun renderMarkdown(text: String): androidx.compose.ui.text.AnnotatedString = androidx.compose.ui.text.buildAnnotatedString {
+    val bold = androidx.compose.ui.text.SpanStyle(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+    val italic = androidx.compose.ui.text.SpanStyle(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)
+    text.lines().forEachIndexed { i, raw ->
+        if (i > 0) append('\n')
+        var line = raw
+        val heading = Regex("^#{1,6}\\s+").find(line)
+        if (heading != null) line = line.substring(heading.range.last + 1)
+        Regex("^(\\s*)[-*+]\\s+").find(line)?.let { line = it.groupValues[1] + "• " + line.substring(it.range.last + 1) }
+        if (heading != null) pushStyle(bold)
+        var rest = line
+        val inline = Regex("\\*\\*(.+?)\\*\\*|__(.+?)__|(?<![*\\w])\\*(?!\\s)(.+?)(?<!\\s)\\*(?![*\\w])")
+        while (true) {
+            val m = inline.find(rest) ?: break
+            append(rest.substring(0, m.range.first))
+            val (b1, b2, it1) = m.destructured
+            if (it1.isNotEmpty()) withStyle(italic) { append(it1) } else withStyle(bold) { append(b1.ifEmpty { b2 }) }
+            rest = rest.substring(m.range.last + 1)
+        }
+        append(rest)
+        if (heading != null) pop()
     }
 }

@@ -66,8 +66,9 @@ data class LiveExercise(
     val complete: Boolean get() = workingDone >= entry.targetSets
 }
 
-data class LiveSession(val session: WorkoutSessionEntity, val exercises: List<LiveExercise>) {
-    val current: LiveExercise? get() = exercises.firstOrNull { !it.complete }
+/** [focusedId] is the exercise the user picked to do next; otherwise the first unfinished one is current. */
+data class LiveSession(val session: WorkoutSessionEntity, val exercises: List<LiveExercise>, val focusedId: String? = null) {
+    val current: LiveExercise? get() = exercises.firstOrNull { it.entry.id == focusedId && !it.complete } ?: exercises.firstOrNull { !it.complete }
 }
 
 data class FinishResult(val session: WorkoutSessionEntity, val summary: WorkoutSummary, val tip: String, val savedToHealthConnect: Boolean)
@@ -78,6 +79,11 @@ data class WorkoutListItem(val session: WorkoutSessionEntity, val workingSets: I
 
 /** [healthConnect] is null when the workout was never in Health Connect, false when removing it failed. */
 data class DeleteResult(val session: WorkoutSessionEntity, val healthConnect: Boolean?)
+
+data class SessionDetailExercise(val exercise: ExerciseEntity, val sets: List<SetLogEntity>)
+
+/** A finished workout as the history screen shows it. PRs are judged against sessions before this one. */
+data class SessionDetail(val session: WorkoutSessionEntity, val exercises: List<SessionDetailExercise>, val summary: WorkoutSummary, val tip: String)
 
 data class CompressResult(val changes: List<String>, val estimatedMinutes: Int, val fits: Boolean)
 
@@ -92,6 +98,11 @@ class WorkoutRepository(
     private val health: HealthRepository,
 ) {
     @Volatile private var libraryCache: Map<String, ExerciseEntity>? = null
+
+    /** Held here, not in the screen, so Coach's idea of the current exercise matches what the user tapped. */
+    private val focus = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+
+    fun focus(sessionExerciseId: String?) { focus.value = sessionExerciseId }
 
     suspend fun library(): Map<String, ExerciseEntity> =
         libraryCache ?: db.exercises().all().associateBy { it.id }.also { if (it.isNotEmpty()) libraryCache = it }
@@ -115,7 +126,7 @@ class WorkoutRepository(
             val resolved = SubstitutionEngine.resolve(original, equipment, lib.values.toList(), withHistory)
             val ex = resolved ?: original
             val (low, high) = repRangeFor(ex, slot)
-            val rec = ProgressionEngine.recommend(ex, low, high, slot.sets, db.sets().lastSessionSets(ex.id), units)
+            val rec = ProgressionEngine.recommend(ex, low, high, slot.sets, db.sets().lastSessionSets(ex.id), units, db.sets().historyForExercise(ex.id))
             PlannedItem(slot, original, ex, resolved != null, slot.sets, low, high, rec)
         }
         return TodayPlan(day, location, items)
@@ -132,16 +143,16 @@ class WorkoutRepository(
     suspend fun active(): WorkoutSessionEntity? = db.sessions().active()
 
     fun observeLive(): Flow<LiveSession?> = db.sessions().observeActive().flatMapLatest { s ->
-        if (s == null) flowOf(null) else combine(db.sessions().observeExercises(s.id), db.sets().observeForSession(s.id)) { ex, sets -> ex to sets }
-            .mapLatest { (ex, sets) -> buildLive(s, ex, sets) }
+        if (s == null) flowOf(null) else combine(db.sessions().observeExercises(s.id), db.sets().observeForSession(s.id), focus) { ex, sets, f -> Triple(ex, sets, f) }
+            .mapLatest { (ex, sets, f) -> buildLive(s, ex, sets, f) }
     }
 
     suspend fun live(): LiveSession? {
         val s = db.sessions().active() ?: return null
-        return buildLive(s, db.sessions().exercises(s.id), db.sets().forSession(s.id))
+        return buildLive(s, db.sessions().exercises(s.id), db.sets().forSession(s.id), focus.value)
     }
 
-    private suspend fun buildLive(s: WorkoutSessionEntity, entries: List<SessionExerciseEntity>, sets: List<SetLogEntity>): LiveSession {
+    private suspend fun buildLive(s: WorkoutSessionEntity, entries: List<SessionExerciseEntity>, sets: List<SetLogEntity>, focusedId: String?): LiveSession {
         val units = profile.get().units
         val bySe = sets.groupBy { it.sessionExerciseId }
         return LiveSession(s, entries.map { e ->
@@ -153,11 +164,12 @@ class WorkoutRepository(
                 warmups = WarmupSetGenerator.generate(ex, e.targetWeightKg ?: 0.0, units),
                 restSeconds = RestDefaults.seconds(ex),
             )
-        })
+        }, focusedId)
     }
 
     suspend fun start(location: Location, readiness: ReadinessScale, energy: Int?, soreness: Int?, dayId: String? = null): WorkoutSessionEntity {
         db.sessions().active()?.let { return it }
+        focus.value = null
         val plan = plan(location, dayId)
         val units = profile.get().units
         val now = System.currentTimeMillis()
@@ -201,10 +213,13 @@ class WorkoutRepository(
         return row
     }
 
-    suspend fun editSet(setId: String, weightKg: Double? = null, reps: Int? = null, rpe: Int? = null, isWarmup: Boolean? = null): SetLogEntity {
+    /** Null arguments keep the set's value; [clearRpe] removes its rating. */
+    suspend fun editSet(
+        setId: String, weightKg: Double? = null, reps: Int? = null, rpe: Int? = null, isWarmup: Boolean? = null, clearRpe: Boolean = false,
+    ): SetLogEntity {
         val s = requireNotNull(db.sets().byId(setId)) { "No set $setId" }
         val next = s.copy(
-            weightKg = weightKg ?: s.weightKg, reps = reps ?: s.reps, rpe = rpe ?: s.rpe,
+            weightKg = weightKg ?: s.weightKg, reps = reps ?: s.reps, rpe = if (clearRpe) null else rpe ?: s.rpe,
             isWarmup = isWarmup ?: s.isWarmup, updatedAt = System.currentTimeMillis(),
         )
         require(next.reps in 0..500 && next.weightKg in 0.0..1000.0) { "Value out of range" }
@@ -241,7 +256,10 @@ class WorkoutRepository(
         val unloaded = replacement.loadType in setOf(LoadType.BODYWEIGHT, LoadType.BAND, LoadType.TIMED)
         val low = if (unloaded) replacement.repRangeLow else se.repLow
         val high = if (unloaded) replacement.repRangeHigh else se.repHigh
-        val rec = ProgressionEngine.recommend(replacement, low, high, se.targetSets, db.sets().lastSessionSets(replacement.id, se.sessionId), units)
+        val rec = ProgressionEngine.recommend(
+            replacement, low, high, se.targetSets, db.sets().lastSessionSets(replacement.id, se.sessionId), units,
+            db.sets().historyForExercise(replacement.id),
+        )
         val now = System.currentTimeMillis()
         if (done == 0) {
             val updated = se.copy(exerciseId = replacement.id, repLow = low, repHigh = high, targetWeightKg = rec.weightKg, updatedAt = now)
@@ -259,6 +277,16 @@ class WorkoutRepository(
             db.sessions().upsertExercises(later + se.copy(targetSets = done, updatedAt = now) + inserted)
         }
         return inserted
+    }
+
+    /** Ends an exercise in the live workout at the sets already done; an untouched one is removed. */
+    suspend fun skipRemaining(sessionExerciseId: String) {
+        val se = requireNotNull(db.sessions().sessionExercise(sessionExerciseId)) { "No exercise $sessionExerciseId in this workout" }
+        val sets = db.sets().forSession(se.sessionId).filter { it.sessionExerciseId == se.id }
+        val done = sets.count { !it.isWarmup }
+        val now = System.currentTimeMillis()
+        val deleted = if (sets.isEmpty()) now else null
+        db.sessions().upsertExercises(listOf(se.copy(targetSets = done, deletedAt = deleted, updatedAt = now)))
     }
 
     /** Trims the rest of the workout to fit [minutesLeft], dropping accessories first, never touching finished sets. */
@@ -365,6 +393,27 @@ class WorkoutRepository(
         val working = db.sets().forSession(s.id).filter { !it.isWarmup }
         WorkoutListItem(s, working.size, working.sumOf { it.weightKg * it.reps })
     }
+
+    suspend fun detail(sessionId: String): SessionDetail? {
+        val s = db.sessions().byId(sessionId)?.takeIf { it.deletedAt == null && it.endedAt != null } ?: return null
+        val sets = db.sets().forSession(s.id)
+        val lib = library()
+        val ids = sets.map { it.exerciseId }.distinct()
+        val earlier = ids.flatMap { db.sets().historyForExercise(it) }.filter { it.completedAt < s.startedAt }
+        val minutes = ((s.endedAt ?: s.startedAt) - s.startedAt) / 60_000
+        val summary = WorkoutSummaryBuilder.build(sets, earlier, lib, minutes)
+        val entries = db.sessions().exercises(s.id)
+        val bySe = sets.groupBy { it.sessionExerciseId }
+        val fromEntries = entries.mapNotNull { e -> bySe[e.id]?.let { e.exerciseId to it } }
+        // Sets whose entry is gone (e.g. synced without it) still show, grouped by exercise.
+        val orphans = sets.filter { st -> entries.none { it.id == st.sessionExerciseId } }.groupBy { it.exerciseId }.toList()
+        val exercises = (fromEntries + orphans).mapNotNull { (id, list) -> lib[id]?.let { SessionDetailExercise(it, list) } }
+        val targets = entries.associate { it.exerciseId to (it.repLow..it.repHigh) }
+        val tip = TipBuilder.tip(sets, lib, targets, VolumeAnalyzer.weekly(weekSets(), lib), profile.get().units)
+        return SessionDetail(s, exercises, summary, tip)
+    }
+
+    suspend fun latestFinishedId(): String? = db.sessions().finishedSince(0).firstOrNull()?.id
 
     suspend fun finish(): FinishResult {
         val s = requireNotNull(db.sessions().active()) { "No workout in progress" }

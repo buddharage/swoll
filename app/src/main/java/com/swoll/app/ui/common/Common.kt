@@ -6,6 +6,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.runtime.setValue
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
@@ -85,15 +88,51 @@ fun SectionCard(title: String? = null, modifier: Modifier = Modifier, content: @
 
 /** A number with big +/- buttons, sized for sweaty thumbs. */
 @Composable
-fun Stepper(label: String, value: String, onMinus: () -> Unit, onPlus: () -> Unit, modifier: Modifier = Modifier) {
+fun Stepper(
+    label: String, value: String, onMinus: () -> Unit, onPlus: () -> Unit, modifier: Modifier = Modifier,
+    /** When set, tapping the number opens a field to type it in. */
+    onEntered: ((Double) -> Unit)? = null,
+    decimals: Boolean = false,
+) {
+    var typing by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Text(label, style = MaterialTheme.typography.labelMedium)
         Row(verticalAlignment = Alignment.CenterVertically) {
             FilledTonalIconButton(onClick = onMinus, modifier = Modifier.size(48.dp)) { Icon(Icons.Default.Remove, "Decrease $label") }
-            Text(value, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(horizontal = 12.dp))
+            val tap = if (onEntered != null) Modifier.clickable(onClickLabel = "Type $label") { typing = true } else Modifier
+            Text(value, style = MaterialTheme.typography.headlineSmall, modifier = tap.padding(horizontal = 12.dp, vertical = 8.dp))
             FilledTonalIconButton(onClick = onPlus, modifier = Modifier.size(48.dp)) { Icon(Icons.Default.Add, "Increase $label") }
         }
     }
+    if (typing && onEntered != null) NumberEntryDialog(label, value, decimals, onDismiss = { typing = false }) { onEntered(it); typing = false }
+}
+
+@Composable
+private fun NumberEntryDialog(label: String, initial: String, decimals: Boolean, onDismiss: () -> Unit, onDone: (Double) -> Unit) {
+    var text by androidx.compose.runtime.remember {
+        androidx.compose.runtime.mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(initial, androidx.compose.ui.text.TextRange(0, initial.length)))
+    }
+    val focus = androidx.compose.runtime.remember { androidx.compose.ui.focus.FocusRequester() }
+    val parsed = text.text.replace(',', '.').toDoubleOrNull()?.takeIf { it >= 0 && (decimals || it % 1.0 == 0.0) }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(label.replaceFirstChar { it.uppercase() }) },
+        text = {
+            androidx.compose.material3.OutlinedTextField(
+                text, { text = it }, singleLine = true, isError = parsed == null,
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                    keyboardType = if (decimals) androidx.compose.ui.text.input.KeyboardType.Decimal else androidx.compose.ui.text.input.KeyboardType.Number,
+                    imeAction = androidx.compose.ui.text.input.ImeAction.Done,
+                ),
+                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { parsed?.let(onDone) }),
+                modifier = Modifier.focusRequester(focus),
+            )
+            // Inside the dialog's content so the field is attached before it asks for focus.
+            androidx.compose.runtime.LaunchedEffect(Unit) { focus.requestFocus() }
+        },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = { parsed?.let(onDone) }, enabled = parsed != null) { Text("Set") } },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 @Composable

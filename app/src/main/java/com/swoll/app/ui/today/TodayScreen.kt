@@ -61,6 +61,11 @@ data class TodayState(
     val location: Location = Location.GYM,
     val units: Units = Units.LB,
     val plan: TodayPlan? = null,
+    val programName: String? = null,
+    val days: List<com.swoll.app.data.repo.ProgramDay> = emptyList(),
+    /** The day the rotation would pick; the user can choose another. */
+    val nextDayId: String? = null,
+    val selectedDayId: String? = null,
     val recovery: RecoverySnapshot = RecoverySnapshot(),
     val healthConnected: Boolean = false,
     val healthAvailable: Boolean = false,
@@ -85,9 +90,13 @@ class TodayViewModel(private val c: AppContainer) : ViewModel() {
             val p = c.profile.get()
             val connected = c.healthManager.available && c.healthManager.connected()
             val recovery = if (connected) c.health.refreshToday() else c.health.today()
+            val program = c.programs.active()
+            val next = c.programs.nextDay()?.day?.id
+            val chosen = _state.value.selectedDayId?.takeIf { id -> program?.days?.any { it.day.id == id } == true }
             _state.value = TodayState(
                 loading = false, location = p.currentLocation, units = p.units,
-                plan = c.workouts.plan(p.currentLocation), recovery = recovery,
+                plan = c.workouts.plan(p.currentLocation, chosen), recovery = recovery,
+                programName = program?.program?.name, days = program?.days.orEmpty(), nextDayId = next, selectedDayId = chosen,
                 healthConnected = connected, healthAvailable = c.healthManager.available,
                 workoutInProgress = c.workouts.active() != null, onboarded = p.onboarded,
                 requestPermissions = c.healthManager.requestablePermissions(),
@@ -97,7 +106,12 @@ class TodayViewModel(private val c: AppContainer) : ViewModel() {
 
     fun setLocation(location: Location) = viewModelScope.launch {
         c.profile.setLocation(location)
-        _state.update { it.copy(location = location, plan = c.workouts.plan(location)) }
+        _state.update { it.copy(location = location, plan = c.workouts.plan(location, it.selectedDayId)) }
+    }
+
+    fun selectDay(dayId: String) = viewModelScope.launch {
+        val chosen = dayId.takeIf { it != _state.value.nextDayId }
+        _state.update { it.copy(selectedDayId = chosen, plan = c.workouts.plan(it.location, chosen)) }
     }
 
     fun logActivity(type: com.swoll.app.domain.ActivityType, minutes: Int, daysAgo: Int) = viewModelScope.launch {
@@ -116,11 +130,12 @@ class TodayViewModel(private val c: AppContainer) : ViewModel() {
     }
 
     suspend fun start(result: ReadinessResult, energy: Int, soreness: Int) {
-        c.workouts.start(_state.value.location, result.scale, energy, soreness)
+        c.workouts.start(_state.value.location, result.scale, energy, soreness, _state.value.selectedDayId)
+        _state.update { it.copy(selectedDayId = null) }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun TodayScreen(onOpenWorkout: () -> Unit, onOpenOnboarding: () -> Unit, modifier: Modifier = Modifier) {
     val vm = appViewModel { TodayViewModel(it) }
@@ -152,6 +167,20 @@ fun TodayScreen(onOpenWorkout: () -> Unit, onOpenOnboarding: () -> Unit, modifie
         }
         item { RecoveryCard(s, onConnect = { permissions.launch(s.requestPermissions) }) }
         s.error?.let { item { Text(it, color = MaterialTheme.colorScheme.error) } }
+        if (s.days.size > 1 && !s.workoutInProgress) item {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(s.programName ?: "Program", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    s.days.forEach { d ->
+                        val selected = (s.selectedDayId ?: s.nextDayId) == d.day.id
+                        androidx.compose.material3.FilterChip(
+                            selected = selected, onClick = { vm.selectDay(d.day.id) },
+                            label = { Text(d.day.name + if (d.day.id == s.nextDayId) " · up next" else "") },
+                        )
+                    }
+                }
+            }
+        }
         s.plan?.let { plan ->
             item {
                 HeroCard(
@@ -170,6 +199,7 @@ fun TodayScreen(onOpenWorkout: () -> Unit, onOpenOnboarding: () -> Unit, modifie
                         "  @ ${Loading.display(item.recommendation.weightKg, s.units)}"
                     } else ""
                     Text("${item.sets} sets × ${item.repLow}-${item.repHigh}$target", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (item.recommendation.deload) Text(item.recommendation.reason, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.tertiary)
                     if (item.substituted) Text("Swapped from ${item.original.name}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
                     if (!item.fits) Text("Nothing in the library fits this location; ask Coach for an alternative.", color = MaterialTheme.colorScheme.error)
                 }
@@ -260,12 +290,8 @@ private fun ReadinessCheckInSheet(vm: TodayViewModel, onStarted: () -> Unit) {
         ScaleRow("Muscle soreness", listOf("None", "Mild", "Some", "Quite", "Very"), soreness) { soreness = it; result = null }
         result?.let { r ->
             SectionCard("Today's plan") {
-                if (r.scale == com.swoll.app.domain.ReadinessScale.NORMAL) {
-                    Text("Feeling good: full workout today.", fontWeight = FontWeight.SemiBold)
-                } else {
-                    Text("Lighter today: ${r.scale.label.replaceFirstChar { it.lowercase() }}.", fontWeight = FontWeight.SemiBold)
-                    if (r.reasons.isNotEmpty()) Text("Because of ${r.reasons.joinToString()}.")
-                }
+                Text("Lighter today: ${r.scale.label.replaceFirstChar { it.lowercase() }}.", fontWeight = FontWeight.SemiBold)
+                if (r.reasons.isNotEmpty()) Text("Because of ${r.reasons.joinToString()}.")
             }
         }
         Button(
@@ -273,7 +299,14 @@ private fun ReadinessCheckInSheet(vm: TodayViewModel, onStarted: () -> Unit) {
                 scope.launch {
                     val r = result
                     if (r == null) {
-                        result = vm.assess(energy, soreness)
+                        val assessed = vm.assess(energy, soreness)
+                        // A full workout needs no explanation, so go straight in; a lighter one stops to say why.
+                        if (assessed.scale == com.swoll.app.domain.ReadinessScale.NORMAL) {
+                            vm.start(assessed, energy, soreness)
+                            onStarted()
+                        } else {
+                            result = assessed
+                        }
                     } else {
                         vm.start(r, energy, soreness)
                         onStarted()
@@ -281,7 +314,7 @@ private fun ReadinessCheckInSheet(vm: TodayViewModel, onStarted: () -> Unit) {
                 }
             },
             modifier = Modifier.fillMaxWidth(),
-        ) { Text(if (result == null) "Check readiness" else "Start workout") }
+        ) { Text(if (result == null) "Check in and start" else "Start lighter workout") }
     }
 }
 
@@ -314,7 +347,18 @@ private fun LogClassSheet(onSave: (com.swoll.app.domain.ActivityType, Int, Int) 
         com.swoll.app.ui.common.Stepper("minutes", minutes.toString(),
             onMinus = { minutes = (minutes - 5).coerceAtLeast(5) }, onPlus = { minutes = (minutes + 5).coerceAtMost(600) },
             modifier = Modifier.fillMaxWidth())
-        ScaleRow("When", listOf("Today", "Yesterday"), daysAgo + 1) { daysAgo = it - 1 }
+        Text("When", style = MaterialTheme.typography.titleSmall)
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            val today = java.time.LocalDate.now()
+            (0..6).forEach { ago ->
+                val label = when (ago) {
+                    0 -> "Today"
+                    1 -> "Yesterday"
+                    else -> today.minusDays(ago.toLong()).dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.getDefault())
+                }
+                androidx.compose.material3.FilterChip(selected = daysAgo == ago, onClick = { daysAgo = ago }, label = { Text(label) })
+            }
+        }
         Button(onClick = { type?.let { onSave(it, minutes, daysAgo) } }, enabled = type != null, modifier = Modifier.fillMaxWidth()) {
             Text(type?.let { "Log ${it.label}" } ?: "Pick a class")
         }

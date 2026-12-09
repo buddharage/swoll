@@ -1,6 +1,7 @@
 package com.swoll.app.ui.progress
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +25,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -76,7 +80,10 @@ data class ProgressState(
     val workoutsLast8Weeks: List<Int> = emptyList(),
     val tracked: List<ExerciseEntity> = emptyList(),
     val selected: ExerciseEntity? = null,
-    val strength: List<Double> = emptyList(),
+    /** Points as (epochDay, value) for the selected exercise and metric. */
+    val strength: List<Pair<Long, Double>> = emptyList(),
+    val metric: StrengthMetric = StrengthMetric.TOP_SET,
+    val showAll: Boolean = false,
     /** Weigh-ins as (epochDay, weight in the user's units). */
     val bodyWeight: List<Pair<Long, Double>> = emptyList(),
     val weightStatus: WeightStatus = WeightStatus.LOADING,
@@ -85,6 +92,11 @@ data class ProgressState(
     val recent: List<WorkoutListItem> = emptyList(),
     val message: String? = null,
 )
+
+enum class StrengthMetric(val label: String) { TOP_SET("Heaviest set"), E1RM("Estimated 1-rep max") }
+
+/** Epley estimate; a single at RPE 10 is its own max. */
+internal fun estimatedOneRepMax(weightKg: Double, reps: Int): Double = if (reps <= 1) weightKg else weightKg * (1 + reps / 30.0)
 
 enum class WeightStatus { LOADING, OK, NO_HEALTH_CONNECT, NO_PERMISSION, NO_DATA, ERROR }
 
@@ -126,11 +138,12 @@ class ProgressViewModel(private val c: AppContainer) : ViewModel() {
             weights.isEmpty() -> WeightStatus.NO_DATA
             else -> WeightStatus.OK
         }
+        val recent = c.workouts.recent(if (_state.value.showAll) Int.MAX_VALUE else RECENT)
         _state.update {
             it.copy(
                 units = units, volume = VolumeAnalyzer.weekly(c.workouts.weekSets(), lib),
                 streakWeeks = Streak.weeks(dates, today), workoutsLast8Weeks = perWeek,
-                tracked = tracked, bodyWeight = weights, recent = c.workouts.recent(10),
+                tracked = tracked, bodyWeight = weights, recent = recent,
                 weightStatus = weightStatus, weightError = weightError,
                 requestable = runCatching { hc.requestablePermissions() }.getOrDefault(emptySet()),
             )
@@ -150,21 +163,39 @@ class ProgressViewModel(private val c: AppContainer) : ViewModel() {
         load()
     }
 
+    fun showAll() = viewModelScope.launch {
+        _state.update { it.copy(showAll = true, recent = c.workouts.recent(Int.MAX_VALUE)) }
+    }
+
+    fun setMetric(m: StrengthMetric) {
+        _state.update { it.copy(metric = m) }
+        _state.value.selected?.let { select(it) }
+    }
+
     fun select(e: ExerciseEntity) = viewModelScope.launch {
         val units = _state.value.units
         val loaded = Loading.isLoaded(e.loadType)
-        // One point per session: the heaviest working set, or the most reps for unloaded movements.
-        val points = c.workouts.history(e.id).filter { !it.isWarmup }.groupBy { it.sessionId }.values
-            .sortedBy { sets -> sets.minOf { it.completedAt } }
-            .map { sets -> if (loaded) kgToUnit(sets.maxOf { it.weightKg }, units) else sets.maxOf { it.reps }.toDouble() }
+        val metric = _state.value.metric
+        val zone = ZoneId.systemDefault()
+        // One point per day, placed on its date so gaps between sessions show.
+        val points = c.workouts.history(e.id).filter { !it.isWarmup }
+            .groupBy { Instant.ofEpochMilli(it.completedAt).atZone(zone).toLocalDate().toEpochDay() }
+            .toSortedMap()
+            .map { (day, sets) ->
+                day to when {
+                    !loaded -> sets.maxOf { it.reps }.toDouble()
+                    metric == StrengthMetric.E1RM -> kgToUnit(sets.maxOf { estimatedOneRepMax(it.weightKg, it.reps) }, units)
+                    else -> kgToUnit(sets.maxOf { it.weightKg }, units)
+                }
+            }
         _state.update { it.copy(selected = e, strength = points) }
-        if (points.size >= 2) strengthChart.runTransaction { lineSeries { series(points) } }
+        if (points.size >= 2) strengthChart.runTransaction { lineSeries { series(points.map { it.first }, points.map { it.second }) } }
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ProgressScreen(modifier: Modifier = Modifier) {
+fun ProgressScreen(onOpenWorkout: (String) -> Unit, modifier: Modifier = Modifier) {
     val vm = appViewModel { ProgressViewModel(it) }
     val s by vm.state.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { vm.load() }
@@ -178,7 +209,8 @@ fun ProgressScreen(modifier: Modifier = Modifier) {
             s.message?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary) }
             if (s.recent.isEmpty()) Text("Finished workouts show up here.")
             var deleting by remember { mutableStateOf<WorkoutListItem?>(null) }
-            s.recent.forEach { item -> WorkoutRow(item, s.units, onDelete = { deleting = item }) }
+            s.recent.forEach { item -> WorkoutRow(item, s.units, onOpen = { onOpenWorkout(item.session.id) }, onDelete = { deleting = item }) }
+            if (!s.showAll && s.recent.size >= RECENT) TextButton(onClick = vm::showAll) { Text("Show all workouts") }
             deleting?.let { item ->
                 AlertDialog(
                     onDismissRequest = { deleting = null },
@@ -217,10 +249,28 @@ fun ProgressScreen(modifier: Modifier = Modifier) {
                     }
                 }
                 val loaded = s.selected?.let { Loading.isLoaded(it.loadType) } == true
-                Text(if (loaded) "Heaviest working set per session ($unit)" else "Most reps per session", style = MaterialTheme.typography.labelMedium)
+                if (loaded) {
+                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                        StrengthMetric.entries.forEachIndexed { i, m ->
+                            SegmentedButton(
+                                s.metric == m, { vm.setMetric(m) }, SegmentedButtonDefaults.itemShape(i, StrengthMetric.entries.size),
+                            ) { Text(m.label, style = MaterialTheme.typography.labelSmall) }
+                        }
+                    }
+                }
+                Text(
+                    when {
+                        !loaded -> "Most reps per day"
+                        s.metric == StrengthMetric.E1RM -> "Best estimated 1-rep max per day ($unit), from weight and reps"
+                        else -> "Heaviest working set per day ($unit)"
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                )
                 if (s.strength.size >= 2) {
+                    val fmt = java.time.format.DateTimeFormatter.ofPattern("d MMM")
+                    val dates = CartesianValueFormatter { _, x, _ -> LocalDate.ofEpochDay(x.toLong()).format(fmt) }
                     CartesianChartHost(
-                        rememberCartesianChart(rememberLineCartesianLayer(), startAxis = VerticalAxis.rememberStart(), bottomAxis = HorizontalAxis.rememberBottom()),
+                        rememberCartesianChart(rememberLineCartesianLayer(), startAxis = VerticalAxis.rememberStart(), bottomAxis = HorizontalAxis.rememberBottom(valueFormatter = dates)),
                         vm.strengthChart, Modifier.height(180.dp),
                     )
                 } else Text("Needs at least two sessions of this exercise.")
@@ -273,13 +323,15 @@ private fun BodyWeightCard(s: ProgressState, unit: String, vm: ProgressViewModel
     }
 }
 
+private const val RECENT = 10
+
 private fun dateOf(millis: Long): String =
     Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).toLocalDate()
         .format(java.time.format.DateTimeFormatter.ofPattern("EEE d MMM"))
 
 @Composable
-private fun WorkoutRow(item: WorkoutListItem, units: Units, onDelete: () -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+private fun WorkoutRow(item: WorkoutListItem, units: Units, onOpen: () -> Unit, onDelete: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClickLabel = "Open ${item.session.name}", onClick = onOpen), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(item.session.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
             val minutes = item.session.endedAt?.let { (it - item.session.startedAt) / 60_000 } ?: 0

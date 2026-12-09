@@ -50,7 +50,7 @@ import com.swoll.app.ui.settings.SettingsScreen
 import com.swoll.app.ui.theme.SwollTheme
 import com.swoll.app.ui.today.TodayScreen
 import com.swoll.app.ui.tools.PlateCalculatorScreen
-import com.swoll.app.ui.workout.SummaryScreen
+import com.swoll.app.ui.workout.WorkoutDetailScreen
 import com.swoll.app.ui.workout.WorkoutScreen
 
 object Routes {
@@ -64,6 +64,8 @@ object Routes {
     const val CREDITS = "settings/credits"
     const val ONBOARDING = "onboarding"
     const val SYNC = "settings/sync"
+    const val HISTORY = "history/{id}"
+    fun history(id: String) = "history/$id"
 }
 
 class MainActivity : ComponentActivity() {
@@ -165,8 +167,11 @@ fun SwollNav() {
                     modifier = m,
                 )
             }
-            composable(Routes.SUMMARY) { SummaryScreen(onDone = { nav.popBackStack(Routes.TODAY, inclusive = false) }, modifier = m) }
-            composable(Routes.PROGRESS) { ProgressScreen(m) }
+            composable(Routes.SUMMARY) { WorkoutDetailScreen(sessionId = null, onDone = { nav.popBackStack(Routes.TODAY, inclusive = false) }, modifier = m) }
+            composable(Routes.HISTORY) { entry ->
+                WorkoutDetailScreen(sessionId = entry.arguments?.getString("id"), onDone = { nav.popBackStack() }, modifier = m)
+            }
+            composable(Routes.PROGRESS) { ProgressScreen(onOpenWorkout = { nav.navigate(Routes.history(it)) }, modifier = m) }
             composable(Routes.TOOLS) { PlateCalculatorScreen(m) }
             composable(Routes.SETTINGS) {
                 SettingsScreen(

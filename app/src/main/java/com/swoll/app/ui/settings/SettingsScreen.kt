@@ -144,7 +144,7 @@ fun SettingsScreen(onApiKey: () -> Unit, onOnboarding: () -> Unit, onSync: () ->
             }
         }
         SectionCard("Cloud sync") {
-            Text("Sync your training data to Supabase so Claude or Gemini can read it through the MCP server.")
+            Text("Back up your training data to your own Supabase project, so a reinstall or a new phone picks up where you left off.")
             OutlinedButton(onClick = onSync) { Text("Sync settings") }
         }
         UpdateCard(vm.c)

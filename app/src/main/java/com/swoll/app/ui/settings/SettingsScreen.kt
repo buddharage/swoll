@@ -61,18 +61,14 @@ class SettingsViewModel(val c: AppContainer) : ViewModel() {
     val healthConnected = MutableStateFlow(false)
     val hasKey = MutableStateFlow(c.apiKeys.hasKey)
     val requestable = MutableStateFlow<Set<String>>(emptySet())
+    /** Requestable permissions not yet granted; the request screen only shows something when this isn't empty. */
+    val missing = MutableStateFlow<Set<String>>(emptySet())
 
     fun refresh() = viewModelScope.launch {
         healthConnected.value = c.healthManager.available && c.healthManager.connected()
         requestable.value = c.healthManager.requestablePermissions()
+        missing.value = requestable.value - c.healthManager.grantedPermissions()
         hasKey.value = c.apiKeys.hasKey
-    }
-
-    /** Revokes and re-requests every permission, for when Health Connect access looks stuck. */
-    fun resetHealth(request: (Set<String>) -> Unit) = viewModelScope.launch {
-        runCatching { c.healthManager.revokeAll() }
-        refresh().join()
-        request(requestable.value)
     }
 
     fun setUnits(u: Units) = viewModelScope.launch { c.profile.setUnits(u) }
@@ -115,7 +111,9 @@ fun SettingsScreen(onApiKey: () -> Unit, onOnboarding: () -> Unit, onSync: () ->
     val connected by vm.healthConnected.collectAsStateWithLifecycle()
     val hasKey by vm.hasKey.collectAsStateWithLifecycle()
     val permissions = rememberLauncherForActivityResult(HealthConnectManager.requestContract()) { vm.refresh() }
-    LaunchedEffect(Unit) { vm.refresh() }
+    // On every resume, so the card is current after coming back from Health Connect's own screens.
+    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) { vm.refresh(); onPauseOrDispose { } }
+    val missing by vm.missing.collectAsStateWithLifecycle()
 
     Column(modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         com.swoll.app.ui.common.ScreenTitle("Settings")
@@ -137,15 +135,17 @@ fun SettingsScreen(onApiKey: () -> Unit, onOnboarding: () -> Unit, onSync: () ->
                 Text("Health Connect isn't available on this device.")
             } else {
                 Text(if (connected) "Connected: reading recovery data and saving workouts." else "Not connected.")
-                OutlinedButton(onClick = { permissions.launch(vm.requestable.value) }) { Text(if (connected) "Review permissions" else "Connect") }
+                if (missing.isNotEmpty()) OutlinedButton(onClick = { permissions.launch(missing) }) { Text(if (connected) "Allow the rest" else "Connect") }
                 val context = androidx.compose.ui.platform.LocalContext.current
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (connected) TextButton(onClick = { vm.resetHealth { permissions.launch(it) } }) { Text("Reset connection") }
+                    if (connected) TextButton(onClick = {
+                        runCatching { context.startActivity(HealthConnectManager.managePermissionsIntent(context)) }
+                    }) { Text("Manage permissions") }
                     TextButton(onClick = {
                         runCatching { context.startActivity(androidx.health.connect.client.HealthConnectClient.getHealthConnectManageDataIntent(context)) }
                     }) { Text("Open Health Connect") }
                 }
-                if (connected) Text("Reset drops Swoll's access and asks for it again. It can't pull in data another app hasn't shared with Health Connect.", style = MaterialTheme.typography.bodySmall)
+                if (connected) Text("To reset, open Manage permissions, turn Swoll's access off, then back on. Swoll only sees data other apps have shared with Health Connect.", style = MaterialTheme.typography.bodySmall)
             }
         }
         Location.entries.filter { it != Location.BODYWEIGHT }.forEach { loc ->

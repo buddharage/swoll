@@ -64,9 +64,6 @@ class HealthConnectManager(private val clientProvider: () -> HealthConnectClient
 
     val available: Boolean get() = client != null
 
-    /** Drops every Health Connect permission Swoll holds; the caller asks for them again. */
-    suspend fun revokeAll() { client?.permissionController?.revokeAllPermissions() }
-
     suspend fun grantedPermissions(): Set<String> = client?.permissionController?.getGrantedPermissions() ?: emptySet()
 
     /** True when at least one recovery read is granted; reads handle the rest being denied. */
@@ -221,6 +218,16 @@ class HealthConnectManager(private val clientProvider: () -> HealthConnectClient
             com.swoll.app.domain.ActivityType.BOXING -> ExerciseSessionRecord.EXERCISE_TYPE_BOXING
             com.swoll.app.domain.ActivityType.OTHER -> ExerciseSessionRecord.EXERCISE_TYPE_OTHER_WORKOUT
         }
+
+        /**
+         * Health Connect's own permission screen for Swoll, where access can be turned off and on again.
+         * The request contract can't do this: it returns without showing anything once everything is granted.
+         */
+        fun managePermissionsIntent(context: Context): android.content.Intent =
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                android.content.Intent("android.health.connect.action.MANAGE_HEALTH_PERMISSIONS")
+                    .putExtra(android.content.Intent.EXTRA_PACKAGE_NAME, context.packageName)
+            } else HealthConnectClient.getHealthConnectManageDataIntent(context)
 
         fun requestContract(): ActivityResultContract<Set<String>, Set<String>> =
             PermissionController.createRequestPermissionResultContract()

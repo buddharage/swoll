@@ -15,8 +15,8 @@ android {
         applicationId = "com.swoll.app"
         minSdk = 34
         targetSdk = 36
-        versionCode = 21
-        versionName = "0.13.0"
+        versionCode = 22
+        versionName = "0.13.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

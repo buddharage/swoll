@@ -40,8 +40,13 @@ class HealthRepository(private val db: SwollDatabase, val manager: HealthConnect
         )
     }
 
-    /** Latest body weight from Health Connect summaries, without touching the synced profile. */
-    suspend fun latestWeightKg(): Double? = db.recovery().since(LocalDate.now().toEpochDay() - 90).lastOrNull { it.weightKg != null }?.weightKg
+    /**
+     * Newest Health Connect weigh-in from the last year, the same one Settings and Progress show.
+     * Day summaries only hold weigh-ins from the 30 days before each refresh, so they're the fallback for when Health Connect can't be read.
+     */
+    suspend fun latestWeightKg(): Double? =
+        runCatching { manager.readWeightHistory(365).lastOrNull()?.kg }.getOrNull()
+            ?: db.recovery().since(LocalDate.now().toEpochDay() - 90).lastOrNull { it.weightKg != null }?.weightKg
 
     /** Health Connect is the source of truth for weight; the profile value is only a fallback when it has none. */
     suspend fun currentWeightKg(profileKg: Double?): Double? = latestWeightKg() ?: profileKg

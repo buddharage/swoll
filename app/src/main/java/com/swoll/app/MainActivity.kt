@@ -6,7 +6,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.ShowChart
@@ -49,7 +48,6 @@ import com.swoll.app.ui.settings.CreditsScreen
 import com.swoll.app.ui.settings.SettingsScreen
 import com.swoll.app.ui.theme.SwollTheme
 import com.swoll.app.ui.today.TodayScreen
-import com.swoll.app.ui.tools.PlateCalculatorScreen
 import com.swoll.app.ui.workout.WorkoutDetailScreen
 import com.swoll.app.ui.workout.WorkoutScreen
 
@@ -58,7 +56,6 @@ object Routes {
     const val WORKOUT = "workout"
     const val SUMMARY = "summary"
     const val PROGRESS = "progress"
-    const val TOOLS = "tools"
     const val SETTINGS = "settings"
     const val API_KEY = "settings/api-key"
     const val CREDITS = "settings/credits"
@@ -81,7 +78,6 @@ private data class Tab(val route: String, val label: String, val icon: androidx.
 private val TABS = listOf(
     Tab(Routes.TODAY, "Today", Icons.Default.Home),
     Tab(Routes.PROGRESS, "Progress", Icons.Default.ShowChart),
-    Tab(Routes.TOOLS, "Tools", Icons.Default.Build),
     Tab(Routes.SETTINGS, "Settings", Icons.Default.Settings),
 )
 
@@ -172,7 +168,6 @@ fun SwollNav() {
                 WorkoutDetailScreen(sessionId = entry.arguments?.getString("id"), onDone = { nav.popBackStack() }, modifier = m)
             }
             composable(Routes.PROGRESS) { ProgressScreen(onOpenWorkout = { nav.navigate(Routes.history(it)) }, modifier = m) }
-            composable(Routes.TOOLS) { PlateCalculatorScreen(m) }
             composable(Routes.SETTINGS) {
                 SettingsScreen(
                     onApiKey = { nav.navigate(Routes.API_KEY) },

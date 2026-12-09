@@ -57,7 +57,7 @@ class CoachTools(private val a: AppActions) : ToolRegistry {
     private val locations = Location.entries.map { it.name }
     private val patterns = MovementPattern.entries.map { it.name }
     private val equipment = Equipment.entries.map { it.name }
-    private val screens = listOf("today", "workout", "progress", "tools", "settings")
+    private val screens = listOf("today", "workout", "progress", "settings")
 
     val all: List<CoachTool> = listOf(
         CoachTool("get_profile", "Read the user's profile: goals, schedule, injuries, units, body weight and the equipment available at each location. Call this before giving personalised advice if you haven't this conversation.",

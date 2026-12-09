@@ -78,9 +78,9 @@ The Progress tab shows:
 - workouts per week for the last 8 weeks, and your streak
 - your body weight from Health Connect, charted by date with the change over time. If it's empty, the card says why (no permission, or no weigh-ins shared with Health Connect)
 
-### Tools
+### Units
 
-The plate calculator shows which plates go on each side of the bar for a target weight, and what the closest loadable weight is when you can't hit it exactly. Units are lb by default, with a kg switch in Settings.
+Units are lb by default, with a kg switch in Settings.
 
 ### Updates
 

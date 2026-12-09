@@ -5,7 +5,10 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -43,6 +46,31 @@ import kotlinx.coroutines.withContext
 inline fun <reified VM : ViewModel> appViewModel(key: String? = null, crossinline create: (AppContainer) -> VM): VM {
     val app = LocalContext.current.applicationContext as SwollApp
     return viewModel(key = key, factory = viewModelFactory { initializer { create(app.container) } })
+}
+
+/** Accent per movement family: pushes orange, pulls teal, legs violet, core and accessories neutral. */
+@Composable
+fun patternColor(p: com.swoll.app.domain.MovementPattern): androidx.compose.ui.graphics.Color {
+    val c = MaterialTheme.colorScheme
+    return when (p) {
+        com.swoll.app.domain.MovementPattern.HORIZONTAL_PUSH, com.swoll.app.domain.MovementPattern.VERTICAL_PUSH -> c.primary
+        com.swoll.app.domain.MovementPattern.HORIZONTAL_PULL, com.swoll.app.domain.MovementPattern.VERTICAL_PULL -> c.secondary
+        com.swoll.app.domain.MovementPattern.SQUAT, com.swoll.app.domain.MovementPattern.HINGE, com.swoll.app.domain.MovementPattern.SINGLE_LEG -> c.tertiary
+        else -> c.outline
+    }
+}
+
+/** A card with a coloured bar down its left edge. */
+@Composable
+fun AccentCard(accent: androidx.compose.ui.graphics.Color, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    Card(modifier.fillMaxWidth()) {
+        Row(Modifier.height(androidx.compose.foundation.layout.IntrinsicSize.Min)) {
+            androidx.compose.foundation.layout.Box(
+                Modifier.width(6.dp).fillMaxHeight().background(accent),
+            )
+            Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) { content() }
+        }
+    }
 }
 
 @Composable

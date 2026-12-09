@@ -60,5 +60,6 @@ class WorkoutViewModel(private val c: AppContainer) : ViewModel() {
 
     fun discard(onDone: () -> Unit) = viewModelScope.launch {
         c.workouts.discard(); RestTimer.stop(); onDone()
+        c.sync.syncIfSignedIn()
     }
 }

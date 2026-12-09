@@ -3,7 +3,9 @@ package com.swoll.app.ui.workout
 import android.net.Uri
 import android.widget.MediaController
 import android.widget.VideoView
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -17,6 +19,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -38,6 +48,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -54,6 +65,8 @@ import com.swoll.app.ui.common.AssetImage
 import com.swoll.app.ui.common.SectionCard
 import com.swoll.app.ui.common.Stepper
 import com.swoll.app.ui.common.appViewModel
+import com.swoll.app.ui.theme.HeroBrush
+import com.swoll.app.ui.theme.HeroStart
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
@@ -65,6 +78,7 @@ fun WorkoutScreen(onFinished: () -> Unit, onExit: () -> Unit, modifier: Modifier
     val message by vm.message.collectAsStateWithLifecycle()
     var confirmFinish by remember { mutableStateOf(false) }
     var confirmDiscard by remember { mutableStateOf(false) }
+    var menuOpen by remember { mutableStateOf(false) }
     val session = live
     val context = androidx.compose.ui.platform.LocalContext.current
     val notifications = androidx.activity.compose.rememberLauncherForActivityResult(
@@ -84,15 +98,39 @@ fun WorkoutScreen(onFinished: () -> Unit, onExit: () -> Unit, modifier: Modifier
         return
     }
 
+    val totalSets = session.exercises.sumOf { it.entry.targetSets }
+    val doneSets = session.exercises.sumOf { minOf(it.workingDone, it.entry.targetSets) }
+    val loggedAnything = session.exercises.any { it.sets.isNotEmpty() } || session.session.warmupDone
+    val allDone = session.exercises.all { it.complete }
+
     LazyColumn(modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
-            Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(session.session.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                    ElapsedText(session.session.startedAt)
-                    if (session.session.readiness.name != "NORMAL") Text("Adjusted: ${session.session.readiness.label}", style = MaterialTheme.typography.labelMedium)
+            Card(Modifier.fillMaxWidth().padding(top = 8.dp), colors = CardDefaults.cardColors(containerColor = Color.Transparent)) {
+                Column(Modifier.fillMaxWidth().background(HeroBrush).padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(session.session.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Color.White)
+                            ElapsedText(session.session.startedAt)
+                        }
+                        Button(
+                            onClick = { confirmFinish = true },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = HeroStart),
+                        ) { Text(if (allDone) "Finish" else "End early", fontWeight = FontWeight.Bold) }
+                        Box {
+                            IconButton(onClick = { menuOpen = true }) { Icon(Icons.Default.MoreVert, "More workout actions", tint = Color.White) }
+                            DropdownMenu(menuOpen, onDismissRequest = { menuOpen = false }) {
+                                DropdownMenuItem(text = { Text("Abandon workout") }, onClick = { menuOpen = false; confirmDiscard = true })
+                            }
+                        }
+                    }
+                    if (session.session.readiness.name != "NORMAL") Text("Adjusted: ${session.session.readiness.label}", style = MaterialTheme.typography.labelMedium, color = Color.White)
+                    Text("$doneSets of $totalSets sets", style = MaterialTheme.typography.labelLarge, color = Color.White)
+                    LinearProgressIndicator(
+                        progress = { if (totalSets == 0) 0f else doneSets / totalSets.toFloat() },
+                        modifier = Modifier.fillMaxWidth().height(8.dp),
+                        color = Color.White, trackColor = Color.White.copy(alpha = 0.3f),
+                    )
                 }
-                Button(onClick = { confirmFinish = true }) { Text("Finish") }
             }
         }
         item { RestTimerBanner() }
@@ -115,25 +153,35 @@ fun WorkoutScreen(onFinished: () -> Unit, onExit: () -> Unit, modifier: Modifier
         items(session.exercises, key = { it.entry.id }) { e ->
             ExerciseCard(e, units, isCurrent = session.current?.entry?.id == e.entry.id, vm)
         }
-        item {
-            TextButton(onClick = { confirmDiscard = true }) { Text("Discard workout") }
-            Spacer(Modifier.height(96.dp))
-        }
+        item { Spacer(Modifier.height(96.dp)) }
     }
 
-    if (confirmFinish) AlertDialog(
-        onDismissRequest = { confirmFinish = false },
-        title = { Text("Finish workout?") },
-        text = { Text("It will be saved and written to Health Connect.") },
-        confirmButton = { TextButton(onClick = { confirmFinish = false; vm.finish(onFinished) }) { Text("Finish") } },
-        dismissButton = { TextButton(onClick = { confirmFinish = false }) { Text("Keep going") } },
-    )
+    if (confirmFinish) {
+        if (!loggedAnything) AlertDialog(
+            onDismissRequest = { confirmFinish = false },
+            title = { Text("Nothing logged yet") },
+            text = { Text("There's nothing to save. Abandon this workout so it doesn't count?") },
+            confirmButton = { TextButton(onClick = { confirmFinish = false; vm.discard(onExit) }) { Text("Abandon") } },
+            dismissButton = { TextButton(onClick = { confirmFinish = false }) { Text("Keep going") } },
+        ) else AlertDialog(
+            onDismissRequest = { confirmFinish = false },
+            title = { Text(if (allDone) "Finish workout?" else "End workout early?") },
+            text = {
+                Text(
+                    if (allDone) "It will be saved and written to Health Connect."
+                    else "You've done $doneSets of $totalSets sets. What you've logged is saved and counts; the rest is skipped. Weights only go up next time on lifts where you finished every set.",
+                )
+            },
+            confirmButton = { TextButton(onClick = { confirmFinish = false; vm.finish(onFinished) }) { Text(if (allDone) "Finish" else "End and save") } },
+            dismissButton = { TextButton(onClick = { confirmFinish = false }) { Text("Keep going") } },
+        )
+    }
     if (confirmDiscard) AlertDialog(
         onDismissRequest = { confirmDiscard = false },
-        title = { Text("Discard this workout?") },
-        text = { Text("Logged sets from this session will be removed.") },
-        confirmButton = { TextButton(onClick = { confirmDiscard = false; vm.discard(onExit) }) { Text("Discard") } },
-        dismissButton = { TextButton(onClick = { confirmDiscard = false }) { Text("Cancel") } },
+        title = { Text("Abandon this workout?") },
+        text = { Text("Nothing from this session is saved: its sets won't count toward your history, progress or Health Connect.") },
+        confirmButton = { TextButton(onClick = { confirmDiscard = false; vm.discard(onExit) }) { Text("Abandon") } },
+        dismissButton = { TextButton(onClick = { confirmDiscard = false }) { Text("Keep going") } },
     )
 }
 
@@ -142,7 +190,7 @@ private fun ElapsedText(startedAt: Long) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(startedAt) { while (true) { now = System.currentTimeMillis(); delay(1_000) } }
     val s = (now - startedAt) / 1000
-    Text("%d:%02d elapsed".format(s / 60, s % 60), style = MaterialTheme.typography.bodyMedium)
+    Text("%d:%02d elapsed".format(s / 60, s % 60), style = MaterialTheme.typography.bodyMedium, color = Color.White)
 }
 
 @Composable
@@ -152,11 +200,11 @@ fun RestTimerBanner() {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(s) { while (true) { now = System.currentTimeMillis(); delay(250) } }
     val remaining = s.remainingSeconds(now)
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer, contentColor = MaterialTheme.colorScheme.onTertiaryContainer)) {
         Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(if (s.finished || remaining == 0) "Rest over" else "Rest", style = MaterialTheme.typography.labelLarge)
-                Text("%d:%02d".format(remaining / 60, remaining % 60), style = MaterialTheme.typography.displaySmall)
+                Text("%d:%02d".format(remaining / 60, remaining % 60), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
             }
             OutlinedButton(onClick = { RestTimer.adjust(-15) }) { Text("-15s") }
             Spacer(Modifier.width(6.dp))
@@ -173,9 +221,17 @@ private fun ExerciseCard(e: LiveExercise, units: Units, isCurrent: Boolean, vm: 
     var showVideo by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<SetLogEntity?>(null) }
     val loaded = Loading.isLoaded(e.exercise.loadType)
-    val container = if (isCurrent) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surface
+    val scheme = MaterialTheme.colorScheme
+    val (container, content) = when {
+        e.complete -> scheme.secondaryContainer to scheme.onSecondaryContainer
+        isCurrent -> scheme.primaryContainer to scheme.onPrimaryContainer
+        else -> scheme.surfaceContainerHigh to scheme.onSurface
+    }
 
-    Card(colors = CardDefaults.cardColors(containerColor = container)) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = container, contentColor = content),
+        border = if (isCurrent) androidx.compose.foundation.BorderStroke(2.dp, scheme.primary) else null,
+    ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -184,7 +240,7 @@ private fun ExerciseCard(e: LiveExercise, units: Units, isCurrent: Boolean, vm: 
                     val unit = if (e.exercise.loadType == LoadType.TIMED) "s" else ""
                     Text("${e.workingDone}/${e.entry.targetSets} sets  ·  ${e.entry.repLow}-${e.entry.repHigh}$unit$weight")
                 }
-                if (e.complete) Text("Done", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                if (e.complete) Text("Done ✓", fontWeight = FontWeight.Bold)
             }
             if (e.lastTime.any { !it.isWarmup }) {
                 Text(
@@ -193,8 +249,8 @@ private fun ExerciseCard(e: LiveExercise, units: Units, isCurrent: Boolean, vm: 
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = showCues, onClick = { showCues = !showCues }, label = { Text("Form cues") })
-                if (e.exercise.videoUrl != null) FilterChip(selected = false, onClick = { showVideo = true }, label = { Text("Watch video") })
+                FilterChip(selected = showCues, onClick = { showCues = !showCues }, label = { Text("Form cues") }, colors = chipColors())
+                if (e.exercise.videoUrl != null) FilterChip(selected = false, onClick = { showVideo = true }, label = { Text("Watch video") }, colors = chipColors())
             }
             if (showCues) FormCues(e)
             e.sets.forEach { set ->
@@ -246,7 +302,7 @@ private fun FormCues(e: LiveExercise) {
 
 @Composable
 private fun Cue(title: String, text: String) {
-    Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+    Text(title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
     Text(text, style = MaterialTheme.typography.bodyMedium)
 }
 
@@ -266,7 +322,7 @@ private fun SetLogger(e: LiveExercise, units: Units, vm: WorkoutViewModel) {
     val timed = e.exercise.loadType == LoadType.TIMED
 
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilterChip(selected = warmup, onClick = { warmup = !warmup }, label = { Text("Warm-up set") })
+        FilterChip(selected = warmup, onClick = { warmup = !warmup }, label = { Text("Warm-up set") }, colors = chipColors())
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
         if (loaded || (timed && weight > 0)) {
@@ -283,6 +339,12 @@ private fun SetLogger(e: LiveExercise, units: Units, vm: WorkoutViewModel) {
         modifier = Modifier.fillMaxWidth().height(56.dp),
     ) { Text(if (warmup) "Log warm-up set" else "Log set ${e.workingDone + 1}") }
 }
+
+/** Unselected chip labels follow the card's text colour, which is paired with its background. */
+@Composable
+private fun chipColors() = androidx.compose.material3.FilterChipDefaults.filterChipColors(
+    labelColor = androidx.compose.material3.LocalContentColor.current,
+)
 
 private fun rpeHint(rpe: Int) = when {
     rpe >= 10 -> "couldn't do another rep"

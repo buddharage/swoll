@@ -52,6 +52,7 @@ data class WorkoutForHealth(
     val end: Instant,
     val activeKcal: Double,
     val totalKcal: Double,
+    val activity: com.swoll.app.domain.ActivityType? = null,
 )
 
 data class WeightPoint(val time: Instant, val kg: Double)
@@ -146,7 +147,7 @@ class HealthConnectManager(private val clientProvider: () -> HealthConnectClient
         val records = listOf(
             ExerciseSessionRecord(
                 startTime = w.start, startZoneOffset = startOffset, endTime = w.end, endZoneOffset = endOffset,
-                exerciseType = exerciseType(w.location, w.warmupOnly), title = w.title,
+                exerciseType = w.activity?.let(::activityType) ?: exerciseType(w.location, w.warmupOnly), title = w.title,
                 metadata = Metadata.manualEntry(device = DEVICE, clientRecordId = "session-${w.sessionId}", clientRecordVersion = 1),
             ),
             ActiveCaloriesBurnedRecord(
@@ -161,6 +162,16 @@ class HealthConnectManager(private val clientProvider: () -> HealthConnectClient
             ),
         )
         return c.insertRecords(records).recordIdsList.firstOrNull()
+    }
+
+    /** Removes the three records [writeWorkout] made for this session. Returns false without write permission. */
+    suspend fun deleteWorkout(sessionId: String): Boolean {
+        val c = client ?: return false
+        if (!grantedPermissions().containsAll(WRITE_PERMISSIONS)) return false
+        c.deleteRecords(ExerciseSessionRecord::class, emptyList(), listOf("session-$sessionId"))
+        c.deleteRecords(ActiveCaloriesBurnedRecord::class, emptyList(), listOf("active-$sessionId"))
+        c.deleteRecords(TotalCaloriesBurnedRecord::class, emptyList(), listOf("total-$sessionId"))
+        return true
     }
 
     private fun offsetAt(t: Instant): ZoneOffset = ZoneId.systemDefault().rules.getOffset(t)
@@ -184,6 +195,19 @@ class HealthConnectManager(private val clientProvider: () -> HealthConnectClient
             warmupOnly -> ExerciseSessionRecord.EXERCISE_TYPE_STRETCHING
             location == Location.BODYWEIGHT -> ExerciseSessionRecord.EXERCISE_TYPE_CALISTHENICS
             else -> ExerciseSessionRecord.EXERCISE_TYPE_STRENGTH_TRAINING
+        }
+
+        fun activityType(a: com.swoll.app.domain.ActivityType): Int = when (a) {
+            com.swoll.app.domain.ActivityType.YOGA -> ExerciseSessionRecord.EXERCISE_TYPE_YOGA
+            com.swoll.app.domain.ActivityType.CYCLING -> ExerciseSessionRecord.EXERCISE_TYPE_BIKING_STATIONARY
+            com.swoll.app.domain.ActivityType.PILATES -> ExerciseSessionRecord.EXERCISE_TYPE_PILATES
+            com.swoll.app.domain.ActivityType.HIIT -> ExerciseSessionRecord.EXERCISE_TYPE_HIGH_INTENSITY_INTERVAL_TRAINING
+            com.swoll.app.domain.ActivityType.RUNNING -> ExerciseSessionRecord.EXERCISE_TYPE_RUNNING
+            com.swoll.app.domain.ActivityType.WALKING -> ExerciseSessionRecord.EXERCISE_TYPE_WALKING
+            com.swoll.app.domain.ActivityType.SWIMMING -> ExerciseSessionRecord.EXERCISE_TYPE_SWIMMING_POOL
+            com.swoll.app.domain.ActivityType.DANCE -> ExerciseSessionRecord.EXERCISE_TYPE_DANCING
+            com.swoll.app.domain.ActivityType.BOXING -> ExerciseSessionRecord.EXERCISE_TYPE_BOXING
+            com.swoll.app.domain.ActivityType.OTHER -> ExerciseSessionRecord.EXERCISE_TYPE_OTHER_WORKOUT
         }
 
         fun requestContract(): ActivityResultContract<Set<String>, Set<String>> =

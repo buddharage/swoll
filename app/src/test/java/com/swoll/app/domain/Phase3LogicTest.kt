@@ -18,6 +18,28 @@ class CalorieEstimatorTest {
         assertTrue(a.activeKcal < a.totalKcal)
         assertEquals(245.0, a.totalKcal, 1e-6)
     }
+
+    @Test fun bmrUsesMifflinStJeor() {
+        // 10*80 + 6.25*180 - 5*30 + 5 = 1780
+        assertEquals(1780.0, CalorieEstimator.bmr(80.0, 180.0, 30, Sex.MALE)!!, 1e-6)
+        assertEquals(1614.0, CalorieEstimator.bmr(80.0, 180.0, 30, Sex.FEMALE)!!, 1e-6)
+    }
+
+    @Test fun usesBmrWhenAgeAndHeightKnown() {
+        val e = CalorieEstimator.estimate(60.0, 80.0, Location.GYM, false, age = 30, heightCm = 180.0, sex = Sex.MALE)
+        assertEquals(3.5 * 1780.0 / 24, e.totalKcal, 1e-6)
+        assertEquals(2.5 * 1780.0 / 24, e.activeKcal, 1e-6)
+    }
+
+    @Test fun classUsesItsOwnMet() {
+        val yoga = CalorieEstimator.estimate(60.0, 70.0, Location.GYM, false, activity = ActivityType.YOGA)
+        assertEquals(2.5 * 70.0, yoga.totalKcal, 1e-6)
+    }
+
+    @Test fun fallsBackToBodyWeightWhenStatsMissing() {
+        val e = CalorieEstimator.estimate(60.0, 70.0, Location.GYM, false, age = 30, heightCm = null, sex = Sex.MALE)
+        assertEquals(245.0, e.totalKcal, 1e-6)
+    }
 }
 
 class ReadinessEngineTest {

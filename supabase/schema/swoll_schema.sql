@@ -28,6 +28,10 @@ create table if not exists public.swoll_user_profile (
   deleted_at bigint,
   primary key (user_id, id)
 );
+-- Added in app 0.4.0; idempotent so the whole file can be re-run.
+alter table public.swoll_user_profile add column if not exists birth_year int;
+alter table public.swoll_user_profile add column if not exists sex text;
+alter table public.swoll_user_profile add column if not exists height_cm double precision;
 
 create table if not exists public.swoll_location_equipment (
   user_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
@@ -101,6 +105,8 @@ create table if not exists public.swoll_workout_sessions (
   deleted_at bigint,
   primary key (user_id, id)
 );
+-- Added in app 0.4.0.
+alter table public.swoll_workout_sessions add column if not exists activity text;
 
 create table if not exists public.swoll_session_exercises (
   user_id uuid not null default auth.uid() references auth.users (id) on delete cascade,

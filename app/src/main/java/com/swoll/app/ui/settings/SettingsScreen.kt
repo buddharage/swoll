@@ -67,6 +67,23 @@ class SettingsViewModel(val c: AppContainer) : ViewModel() {
 
     fun setUnits(u: Units) = viewModelScope.launch { c.profile.setUnits(u) }
 
+    /** Latest weight Health Connect has, in kg, for the "use it" shortcut. */
+    val healthWeightKg = MutableStateFlow<Double?>(null)
+    fun loadHealthWeight() = viewModelScope.launch {
+        healthWeightKg.value = runCatching { c.healthManager.readWeightHistory(90).lastOrNull()?.kg }.getOrNull()
+    }
+
+    fun saveBody(weight: Double?, age: Int?, heightCm: Double?, sex: com.swoll.app.domain.Sex?, units: Units) = viewModelScope.launch {
+        c.profile.update { p ->
+            p.copy(
+                bodyWeightKg = weight?.let { com.swoll.app.domain.unitToKg(it, units) },
+                birthYear = age?.let { java.time.Year.now().value - it },
+                heightCm = heightCm, sex = sex,
+            )
+        }
+        c.sync.syncIfSignedIn()
+    }
+
     fun redoOnboarding(then: () -> Unit) = viewModelScope.launch {
         c.coach.reset(com.swoll.app.coach.CoachRepository.ONBOARDING)
         then()
@@ -95,6 +112,7 @@ fun SettingsScreen(onApiKey: () -> Unit, onOnboarding: () -> Unit, onSync: () ->
             Button(onClick = onApiKey) { Text(if (hasKey) "Change or test key" else "Add API key") }
             OutlinedButton(onClick = { vm.redoOnboarding(onOnboarding) }) { Text("Redo onboarding chat") }
         }
+        profile?.let { BodyCard(it, vm) }
         SectionCard("Units") {
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                 Units.entries.forEachIndexed { i, u ->
@@ -210,5 +228,46 @@ private fun UpdateCard(c: AppContainer) {
                 enabled = state !is UpdateState.Checking && state !is UpdateState.Downloading,
             ) { Text("Check for updates") }
         }
+    }
+}
+
+@Composable
+private fun BodyCard(p: UserProfileEntity, vm: SettingsViewModel) {
+    val units = p.units
+    val lb = units == Units.LB
+    val healthKg by vm.healthWeightKg.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { vm.loadHealthWeight() }
+    fun num(d: Double?) = d?.let { "%.1f".format(it).removeSuffix(".0") } ?: ""
+    var weight by remember(p.bodyWeightKg, units) { mutableStateOf(num(p.bodyWeightKg?.let { com.swoll.app.domain.kgToUnit(it, units) })) }
+    var age by remember(p.birthYear) { mutableStateOf(p.age?.toString() ?: "") }
+    var height by remember(p.heightCm, units) { mutableStateOf(num(p.heightCm?.let { if (lb) it / 2.54 else it })) }
+    var sex by remember(p.sex) { mutableStateOf(p.sex) }
+    var saved by remember { mutableStateOf(false) }
+    val numeric = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal)
+
+    SectionCard("About you") {
+        Text("Used to tailor your program and estimate calories. Leave any of these blank.", style = MaterialTheme.typography.bodySmall)
+        OutlinedTextField(weight, { weight = it; saved = false }, label = { Text("Current weight (${if (lb) "lb" else "kg"})") }, singleLine = true, keyboardOptions = numeric, modifier = Modifier.fillMaxWidth())
+        healthKg?.let { kg ->
+            val v = num(com.swoll.app.domain.kgToUnit(kg, units))
+            if (v != weight) OutlinedButton(onClick = { weight = v; saved = false }) { Text("Use $v ${if (lb) "lb" else "kg"} from Health Connect") }
+        }
+        OutlinedTextField(age, { age = it; saved = false }, label = { Text("Age") }, singleLine = true, keyboardOptions = numeric, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(height, { height = it; saved = false }, label = { Text("Height (${if (lb) "inches" else "cm"})") }, singleLine = true, keyboardOptions = numeric, modifier = Modifier.fillMaxWidth())
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+            val options = listOf<com.swoll.app.domain.Sex?>(com.swoll.app.domain.Sex.MALE, com.swoll.app.domain.Sex.FEMALE, null)
+            options.forEachIndexed { i, o ->
+                SegmentedButton(sex == o, { sex = o; saved = false }, SegmentedButtonDefaults.itemShape(i, options.size)) { Text(o?.label ?: "Not set") }
+            }
+        }
+        val w = weight.toDoubleOrNull()?.takeIf { it in (if (lb) 50.0..700.0 else 20.0..320.0) }
+        val a = age.toIntOrNull()?.takeIf { it in 10..100 }
+        val h = height.toDoubleOrNull()?.takeIf { it in (if (lb) 36.0..96.0 else 90.0..245.0) }
+        val invalid = (weight.isNotBlank() && w == null) || (age.isNotBlank() && a == null) || (height.isNotBlank() && h == null)
+        if (invalid) Text("Check the numbers: one is out of range.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        Button(
+            onClick = { vm.saveBody(w, a, h?.let { if (lb) it * 2.54 else it }, sex, units); saved = true },
+            enabled = !invalid,
+        ) { Text(if (saved) "Saved" else "Save") }
     }
 }

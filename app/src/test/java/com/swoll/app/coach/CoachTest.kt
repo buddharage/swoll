@@ -58,8 +58,11 @@ class CoachToolsTest {
         tools.all.forEach { assertTrue(it.name, Regex("^[a-z_]{1,64}$").matches(it.name)) }
     }
 
-    @Test fun onlyProgramReplacementAndFinishNeedConfirmation() {
-        assertEquals(setOf("save_program", "finish_workout"), tools.all.filter { it.needsConfirmation }.map { it.name }.toSet())
+    @Test fun destructiveToolsNeedConfirmation() {
+        assertEquals(
+            setOf("save_program", "finish_workout", "abandon_workout", "delete_workout"),
+            tools.all.filter { it.needsConfirmation }.map { it.name }.toSet(),
+        )
     }
 
     @Test fun parsesProgramSpec() {
@@ -118,7 +121,7 @@ private class FakeTools : ToolRegistry {
         CoachTool("read", "", Schema.obj(emptyMap())) { ran += "read"; JsonPrimitive("data") },
         CoachTool("danger", "", Schema.obj(emptyMap()), needsConfirmation = true) { ran += "danger"; JsonPrimitive("done") },
     ).associateBy { it.name }
-    override fun describe(tool: CoachTool, input: JsonObject) = "Do the dangerous thing"
+    override suspend fun describe(tool: CoachTool, input: JsonObject) = "Do the dangerous thing"
 }
 
 class CoachAgentTest {

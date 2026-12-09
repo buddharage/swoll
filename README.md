@@ -12,9 +12,11 @@ The first time you open the app you chat with Coach. It asks about your goals, h
 
 You can redo the onboarding chat from Settings, or just ask Coach to change the program later.
 
+Your age, sex, height and current weight live in Settings > About you, and Coach asks for them during onboarding. Coach uses them when it designs your program, and the app uses them for the calorie estimate it saves to Health Connect. You can fill your weight in from Health Connect with one tap, and skip any of them.
+
 ### Gym, home or bodyweight
 
-The Today screen has a Gym / Home / Bodyweight toggle. Every exercise in your program belongs to a movement pattern (squat, hinge, horizontal push, vertical pull and so on), and when you switch location the app swaps each exercise for one of the same pattern that your equipment allows. A barbell bench press at the gym becomes a dumbbell press at home and a push-up with no equipment. The card shows what it was swapped from.
+The Today screen has a Gym / Home / Bodyweight toggle, where Bodyweight means no equipment at all (handy when travelling). Every exercise in your program belongs to a movement pattern (squat, hinge, horizontal push, vertical pull and so on), and when you switch location the app swaps each exercise for one of the same pattern that your equipment allows. A barbell bench press at the gym becomes a dumbbell press at home and a push-up with no equipment. The card shows what it was swapped from.
 
 Your history is kept per exercise, so when you go back to the gym your barbell numbers are still there.
 
@@ -33,6 +35,12 @@ Each workout starts with a five-minute warm-up matched to the day's movements. E
 
 Logging a set is one tap. Adjust weight and reps with the +/- buttons and rate how hard it felt (RPE 1 to 10) if you want to. Weights move up on their own: once you hit the top of the rep range on every set, the next session adds weight (double progression).
 
+Short on time or energy? Tap End early: the sets you've logged are saved and count, and the rest are skipped. Weight only goes up next time on lifts where you finished every set. If you'd rather the session not count at all, use the menu and Abandon workout, which throws away everything logged in it.
+
+### Classes
+
+Did a yoga or spin class? Tap "Log a class" on Today, pick the type and how long it was, or just tell Coach. Classes count toward your streak and workouts per week, appear in your recent workouts, and are saved to Health Connect as that activity with an estimated calorie burn. Yoga, cycling, pilates, HIIT, running, walking, swimming, dance and boxing are built in, plus Other.
+
 ### Rest timer
 
 Finishing a working set starts a rest timer: 150 seconds for big compound lifts, 90 for bodyweight compounds, 75 for accessories. It runs in a notification, so it keeps going with the screen locked. You can add or remove 15 seconds or skip it from the lock screen, and the phone vibrates and plays a sound when it's done.
@@ -43,7 +51,7 @@ When you finish, you get the total weight lifted, any personal records, the musc
 
 ### Coach
 
-The Coach button on every screen opens a chat with the AI trainer, and Coach can do anything you can do in the app: log or fix a set, swap an exercise, change your location, start the rest timer, edit your program, switch units, or open a screen. Before it replaces your program or ends a workout, it asks you to confirm.
+The Coach button on every screen opens a chat with the AI trainer, and Coach can do anything you can do in the app: log or fix a set, swap an exercise, change your location, start the rest timer, edit your program, switch units, list or delete past workouts, or open a screen. Before it replaces your program, ends, abandons or deletes a workout, it asks you to confirm.
 
 During a workout there are four one-tap prompts:
 
@@ -58,6 +66,7 @@ Coach also answers general questions about training, recovery, and why your prog
 
 The Progress tab shows:
 
+- your recent workouts, each with a delete button that also removes it from your charts and Health Connect
 - weekly sets per muscle group, colour-coded green when you're in the useful range of 6 to 20 sets, amber when under, red when over
 - a strength chart for each lift
 - workouts per week for the last 8 weeks, and your streak

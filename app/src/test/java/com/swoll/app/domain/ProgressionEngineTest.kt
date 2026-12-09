@@ -27,6 +27,13 @@ class ProgressionEngineTest {
         assertEquals(11, rec.targetReps)
     }
 
+    @Test fun holdsWeightWhenWorkoutEndedEarly() {
+        val w = unitToKg(25.0, Units.LB)
+        val rec = ProgressionEngine.recommend(db, 8, 12, 3, listOf(TestData.set(db.id, w, 12, 0)), Units.LB)
+        assertFalse(rec.increased)
+        assertEquals(w, rec.weightKg, 1e-9)
+    }
+
     @Test fun ignoresWarmupSets() {
         val w = unitToKg(25.0, Units.LB)
         val last = listOf(TestData.set(db.id, 5.0, 5, 0, warmup = true)) + (1..3).map { TestData.set(db.id, w, 12, it) }

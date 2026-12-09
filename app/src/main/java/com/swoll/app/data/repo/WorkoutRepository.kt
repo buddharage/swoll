@@ -72,6 +72,13 @@ data class LiveSession(val session: WorkoutSessionEntity, val exercises: List<Li
 
 data class FinishResult(val session: WorkoutSessionEntity, val summary: WorkoutSummary, val tip: String, val savedToHealthConnect: Boolean)
 
+data class ActivityResult(val session: WorkoutSessionEntity, val savedToHealthConnect: Boolean)
+
+data class WorkoutListItem(val session: WorkoutSessionEntity, val workingSets: Int, val volumeKg: Double)
+
+/** [healthConnect] is null when the workout was never in Health Connect, false when removing it failed. */
+data class DeleteResult(val session: WorkoutSessionEntity, val healthConnect: Boolean?)
+
 data class CompressResult(val changes: List<String>, val estimatedMinutes: Int, val fits: Boolean)
 
 /** Seconds of work per set used for time estimates, on top of the rest period. */
@@ -300,20 +307,77 @@ class WorkoutRepository(
         return CompressResult(changes, estimate, remainingSeconds() <= budget)
     }
 
-    suspend fun discard() {
-        val s = db.sessions().active() ?: return
+    /** Abandons the live workout: the session and everything logged in it are removed, so nothing counts. */
+    suspend fun discard(): WorkoutSessionEntity? {
+        val s = db.sessions().active() ?: return null
+        tombstone(s)
+        return s
+    }
+
+    /** Deletes a finished workout from history, progress and Health Connect. */
+    suspend fun deleteWorkout(sessionId: String): DeleteResult {
+        val s = db.sessions().byId(sessionId)?.takeIf { it.deletedAt == null } ?: error("No workout $sessionId")
+        require(s.endedAt != null) { "That workout is still in progress; abandon it instead." }
+        tombstone(s)
+        val hc = if (s.healthConnectRecordId == null) null else runCatching { health.manager.deleteWorkout(s.id) }.getOrDefault(false)
+        return DeleteResult(s, hc)
+    }
+
+    private suspend fun tombstone(s: WorkoutSessionEntity) {
         val now = System.currentTimeMillis()
-        db.sessions().upsert(s.copy(deletedAt = now, updatedAt = now))
+        db.withTransaction {
+            db.sets().tombstoneForSession(s.id, now)
+            db.sessions().tombstoneExercises(s.id, now)
+            db.sessions().upsert(s.copy(deletedAt = now, updatedAt = now))
+        }
+    }
+
+    /**
+     * Logs a class that already happened as a finished session with no sets. It counts toward the streak and
+     * workouts per week, and goes to Health Connect as its own exercise type.
+     */
+    suspend fun logActivity(type: com.swoll.app.domain.ActivityType, minutes: Int, endedAt: Long = System.currentTimeMillis()): ActivityResult {
+        require(minutes in 5..600) { "Duration must be 5 to 600 minutes" }
+        val p = profile.get()
+        val start = endedAt - minutes * 60_000L
+        val kcal = CalorieEstimator.estimate(
+            minutes.toDouble(), p.bodyWeightKg ?: health.latestWeightKg(), p.currentLocation, false,
+            age = p.age, heightCm = p.heightCm, sex = p.sex, activity = type,
+        )
+        var s = WorkoutSessionEntity(
+            programDayId = null, name = type.label, location = p.currentLocation, startedAt = start, endedAt = endedAt,
+            activeKcal = kcal.activeKcal, totalKcal = kcal.totalKcal, activity = type,
+        )
+        db.sessions().upsert(s)
+        val healthId = runCatching {
+            health.manager.writeWorkout(
+                WorkoutForHealth(s.id, "Swoll: ${type.label}", s.location, false, Instant.ofEpochMilli(start), Instant.ofEpochMilli(endedAt), kcal.activeKcal, kcal.totalKcal, type),
+            )
+        }.getOrNull()
+        if (healthId != null) {
+            s = s.copy(healthConnectRecordId = healthId, updatedAt = System.currentTimeMillis())
+            db.sessions().upsert(s)
+        }
+        return ActivityResult(s, healthId != null)
+    }
+
+    suspend fun recent(limit: Int): List<WorkoutListItem> = db.sessions().finishedSince(0).take(limit).map { s ->
+        val working = db.sets().forSession(s.id).filter { !it.isWarmup }
+        WorkoutListItem(s, working.size, working.sumOf { it.weightKg * it.reps })
     }
 
     suspend fun finish(): FinishResult {
         val s = requireNotNull(db.sessions().active()) { "No workout in progress" }
+        val sets = db.sets().forSession(s.id)
+        require(sets.isNotEmpty() || s.warmupDone) { "Nothing has been logged in this workout yet. Abandon it instead so it doesn't count." }
         val p = profile.get()
         val end = System.currentTimeMillis()
-        val sets = db.sets().forSession(s.id)
         val warmupOnly = sets.none { !it.isWarmup } && s.warmupDone
         val minutes = ((end - s.startedAt) / 60_000.0)
-        val kcal = CalorieEstimator.estimate(minutes, p.bodyWeightKg ?: health.latestWeightKg(), s.location, warmupOnly)
+        val kcal = CalorieEstimator.estimate(
+            minutes, p.bodyWeightKg ?: health.latestWeightKg(), s.location, warmupOnly,
+            age = p.age, heightCm = p.heightCm, sex = p.sex,
+        )
         var finished = s.copy(endedAt = end, activeKcal = kcal.activeKcal, totalKcal = kcal.totalKcal, updatedAt = end)
         db.sessions().upsert(finished)
 

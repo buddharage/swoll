@@ -1,6 +1,7 @@
 package com.swoll.app.data.db
 
 import android.content.Context
+import androidx.room.AutoMigration
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
@@ -21,8 +22,10 @@ import androidx.room.TypeConverters
         DailyRecoveryEntity::class,
         ChatMessageEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = true,
+    // Additive changes only; each new version needs its schema JSON in app/schemas and an entry here.
+    autoMigrations = [AutoMigration(from = 1, to = 2)],
 )
 @TypeConverters(Converters::class)
 abstract class SwollDatabase : RoomDatabase() {

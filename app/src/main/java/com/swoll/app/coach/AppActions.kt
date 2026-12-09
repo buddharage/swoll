@@ -47,6 +47,9 @@ class AppActions(private val c: AppContainer) {
             put("injuries", p.injuries); put("units", p.units.name.lowercase())
             put("current_location", p.currentLocation.name)
             p.bodyWeightKg?.let { put("body_weight", w(it)) }
+            p.age?.let { put("age", it) }
+            p.sex?.let { put("sex", it.name) }
+            p.heightCm?.let { put(if (p.units == Units.LB) "height_inches" else "height_cm", r1(if (p.units == Units.LB) it / 2.54 else it)) }
             put("onboarded", p.onboarded)
             put("equipment", buildJsonObject {
                 Location.entries.forEach { loc ->
@@ -208,6 +211,10 @@ class AppActions(private val c: AppContainer) {
     // ------------------------------------------------------------------ writes
 
     suspend fun saveProfile(args: ProfileUpdate): JsonElement {
+        val lb = (args.units ?: c.profile.get().units) == Units.LB
+        args.age?.let { require(it in 10..100) { "age must be 10 to 100" } }
+        args.height?.let { require(if (lb) it in 36.0..96.0 else it in 90.0..245.0) { if (lb) "height is in inches (36 to 96), e.g. 70 for 5'10\"" else "height is in cm (90 to 245)" } }
+        args.bodyWeight?.let { require(if (lb) it in 50.0..700.0 else it in 20.0..320.0) { "body_weight looks out of range for ${if (lb) "lb" else "kg"}" } }
         val p = c.profile.update { p ->
             p.copy(
                 name = args.name ?: p.name, goals = args.goals ?: p.goals,
@@ -215,6 +222,9 @@ class AppActions(private val c: AppContainer) {
                 sessionMinutes = args.sessionMinutes?.coerceIn(10, 180) ?: p.sessionMinutes,
                 injuries = args.injuries ?: p.injuries, units = args.units ?: p.units,
                 bodyWeightKg = args.bodyWeight?.let { unitToKg(it, args.units ?: p.units) } ?: p.bodyWeightKg,
+                birthYear = args.age?.let { java.time.Year.now().value - it } ?: p.birthYear,
+                sex = args.sex ?: p.sex,
+                heightCm = args.height?.let { if ((args.units ?: p.units) == Units.LB) it * 2.54 else it } ?: p.heightCm,
                 onboarded = args.markOnboarded ?: p.onboarded,
             )
         }
@@ -297,6 +307,52 @@ class AppActions(private val c: AppContainer) {
         }
     }
 
+    suspend fun listWorkouts(limit: Int): JsonElement = buildJsonArray {
+        c.workouts.recent(limit.coerceIn(1, 30)).forEach { item ->
+            add(buildJsonObject {
+                put("session_id", item.session.id); put("name", item.session.name)
+                put("date", workoutDate(item.session.startedAt)); put("location", item.session.location.name)
+                item.session.activity?.let { put("class", it.label) }
+                item.session.endedAt?.let { put("minutes", ((it - item.session.startedAt) / 60_000).toInt()) }
+                put("working_sets", item.workingSets); put("total_weight_lifted", w(item.volumeKg))
+            })
+        }
+    }
+
+    suspend fun logActivity(type: com.swoll.app.domain.ActivityType, minutes: Int, daysAgo: Int): JsonElement {
+        val end = java.time.ZonedDateTime.now().minusDays(daysAgo.coerceIn(0, 30).toLong()).toInstant().toEpochMilli()
+        val r = c.workouts.logActivity(type, minutes, end)
+        return JsonPrimitive("Logged ${type.label}, $minutes min" + (if (r.savedToHealthConnect) ", saved to Health Connect." else "."))
+    }
+
+    suspend fun abandonWorkout(): JsonElement {
+        val s = c.workouts.discard() ?: return JsonPrimitive("No workout in progress.")
+        RestTimer.stop()
+        navigate("today")
+        return JsonPrimitive("Abandoned \"${s.name}\". Nothing from it was saved.")
+    }
+
+    suspend fun deleteWorkout(sessionId: String): JsonElement {
+        val r = c.workouts.deleteWorkout(sessionId)
+        val hc = when (r.healthConnect) {
+            true -> " and from Health Connect"
+            false -> ", but it couldn't be removed from Health Connect; delete it there by hand"
+            null -> ""
+        }
+        return JsonPrimitive("Deleted \"${r.session.name}\" from ${workoutDate(r.session.startedAt)} from your history$hc.")
+    }
+
+    /** Confirm-card text for a workout, read from the database so the card can't show what the model made up. */
+    suspend fun describeWorkout(sessionId: String?): String? {
+        val s = sessionId?.let { c.db.sessions().byId(it) }?.takeIf { it.deletedAt == null && it.endedAt != null } ?: return null
+        return "\"${s.name}\" from ${workoutDate(s.startedAt)}"
+    }
+
+    suspend fun liveWorkoutName(): String? = c.workouts.active()?.name
+
+    private fun workoutDate(millis: Long): String =
+        java.time.Instant.ofEpochMilli(millis).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString()
+
     fun startRestTimer(seconds: Int, label: String): JsonElement {
         RestTimer.start(c.context, label, seconds.coerceIn(10, 600))
         return JsonPrimitive("Rest timer started for $seconds seconds.")
@@ -323,6 +379,10 @@ data class ProfileUpdate(
     val injuries: String? = null,
     val units: Units? = null,
     val bodyWeight: Double? = null,
+    val age: Int? = null,
+    val sex: com.swoll.app.domain.Sex? = null,
+    /** Inches when the units are lb, centimetres when kg. */
+    val height: Double? = null,
     val homeEquipment: Set<Equipment>? = null,
     val gymEquipment: Set<Equipment>? = null,
     val markOnboarded: Boolean? = null,

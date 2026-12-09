@@ -13,9 +13,17 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -43,6 +51,7 @@ import com.patrykandpatrick.vico.compose.cartesian.layer.rememberLineCartesianLa
 import com.patrykandpatrick.vico.compose.cartesian.rememberCartesianChart
 import com.swoll.app.AppContainer
 import com.swoll.app.data.db.ExerciseEntity
+import com.swoll.app.data.repo.WorkoutListItem
 import com.swoll.app.domain.Loading
 import com.swoll.app.domain.MuscleVolume
 import com.swoll.app.domain.Streak
@@ -68,6 +77,8 @@ data class ProgressState(
     val selected: ExerciseEntity? = null,
     val strength: List<Double> = emptyList(),
     val bodyWeight: List<Double> = emptyList(),
+    val recent: List<WorkoutListItem> = emptyList(),
+    val message: String? = null,
 )
 
 class ProgressViewModel(private val c: AppContainer) : ViewModel() {
@@ -95,12 +106,22 @@ class ProgressViewModel(private val c: AppContainer) : ViewModel() {
             it.copy(
                 units = units, volume = VolumeAnalyzer.weekly(c.workouts.weekSets(), lib),
                 streakWeeks = Streak.weeks(dates, today), workoutsLast8Weeks = perWeek,
-                tracked = tracked, bodyWeight = weights,
+                tracked = tracked, bodyWeight = weights, recent = c.workouts.recent(10),
             )
         }
         if (perWeek.any { it > 0 }) workoutsChart.runTransaction { columnSeries { series(perWeek) } }
         if (weights.size >= 2) weightChart.runTransaction { lineSeries { series(weights) } }
         (_state.value.selected ?: tracked.firstOrNull())?.let { select(it) }
+    }
+
+    fun delete(item: WorkoutListItem) = viewModelScope.launch {
+        val msg = runCatching { c.workouts.deleteWorkout(item.session.id) }.fold(
+            { r -> if (r.healthConnect == false) "Deleted. It couldn't be removed from Health Connect; delete it there by hand." else "Workout deleted." },
+            { it.message ?: "Couldn't delete that workout." },
+        )
+        _state.update { it.copy(message = msg) }
+        c.sync.syncIfSignedIn()
+        load()
     }
 
     fun select(e: ExerciseEntity) = viewModelScope.launch {
@@ -125,6 +146,21 @@ fun ProgressScreen(modifier: Modifier = Modifier) {
 
     Column(modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Progress", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        SectionCard("Recent workouts") {
+            s.message?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary) }
+            if (s.recent.isEmpty()) Text("Finished workouts show up here.")
+            var deleting by remember { mutableStateOf<WorkoutListItem?>(null) }
+            s.recent.forEach { item -> WorkoutRow(item, s.units, onDelete = { deleting = item }) }
+            deleting?.let { item ->
+                AlertDialog(
+                    onDismissRequest = { deleting = null },
+                    title = { Text("Delete this workout?") },
+                    text = { Text("\"${item.session.name}\" from ${dateOf(item.session.startedAt)} is removed from your history, progress and Health Connect. This can't be undone.") },
+                    confirmButton = { TextButton(onClick = { deleting = null; vm.delete(item) }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
+                    dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } },
+                )
+            }
+        }
         SectionCard("Streak") {
             Text("${s.streakWeeks} week${if (s.streakWeeks == 1) "" else "s"} in a row with at least one workout", style = MaterialTheme.typography.titleMedium)
             if (s.workoutsLast8Weeks.any { it > 0 }) {
@@ -175,6 +211,26 @@ fun ProgressScreen(modifier: Modifier = Modifier) {
     }
 }
 
+private fun dateOf(millis: Long): String =
+    Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).toLocalDate()
+        .format(java.time.format.DateTimeFormatter.ofPattern("EEE d MMM"))
+
+@Composable
+private fun WorkoutRow(item: WorkoutListItem, units: Units, onDelete: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(item.session.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            val minutes = item.session.endedAt?.let { (it - item.session.startedAt) / 60_000 } ?: 0
+            Text(
+                if (item.session.activity != null) "${dateOf(item.session.startedAt)} · Class · $minutes min"
+                else "${dateOf(item.session.startedAt)} · ${item.session.location.label} · ${item.workingSets} sets · ${Loading.display(item.volumeKg, units)}",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        IconButton(onClick = onDelete) { Icon(Icons.Default.Delete, "Delete ${item.session.name}", tint = MaterialTheme.colorScheme.error) }
+    }
+}
+
 @Composable
 private fun MuscleTile(v: MuscleVolume) {
     val color = when (v.status) {
@@ -186,7 +242,7 @@ private fun MuscleTile(v: MuscleVolume) {
         Modifier.width(104.dp).background(color.copy(alpha = 0.25f), RoundedCornerShape(8.dp)).padding(8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(v.muscle.label, style = MaterialTheme.typography.labelMedium)
-        Text("%.1f".format(v.sets), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Text(v.muscle.label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
+        Text("%.1f".format(v.sets), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
     }
 }

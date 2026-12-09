@@ -10,8 +10,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AssistChip
+import androidx.compose.foundation.background
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -29,6 +30,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -43,7 +45,11 @@ import com.swoll.app.domain.ReadinessResult
 import com.swoll.app.domain.Units
 import com.swoll.app.health.HealthConnectManager
 import com.swoll.app.health.RecoverySnapshot
+import com.swoll.app.ui.common.AccentCard
 import com.swoll.app.ui.common.SectionCard
+import com.swoll.app.ui.common.patternColor
+import com.swoll.app.ui.theme.HeroBrush
+import com.swoll.app.ui.theme.HeroStart
 import com.swoll.app.ui.common.appViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -62,6 +68,7 @@ data class TodayState(
     val requestPermissions: Set<String> = emptySet(),
     val onboarded: Boolean = true,
     val error: String? = null,
+    val notice: String? = null,
 )
 
 class TodayViewModel(private val c: AppContainer) : ViewModel() {
@@ -91,6 +98,16 @@ class TodayViewModel(private val c: AppContainer) : ViewModel() {
         _state.update { it.copy(location = location, plan = c.workouts.plan(location)) }
     }
 
+    fun logActivity(type: com.swoll.app.domain.ActivityType, minutes: Int, daysAgo: Int) = viewModelScope.launch {
+        val end = java.time.ZonedDateTime.now().minusDays(daysAgo.toLong()).toInstant().toEpochMilli()
+        val notice = runCatching { c.workouts.logActivity(type, minutes, end) }.fold(
+            { "Logged ${type.label}, $minutes min" + if (it.savedToHealthConnect) " (saved to Health Connect)." else "." },
+            { it.message ?: "Couldn't log that class." },
+        )
+        _state.update { it.copy(notice = notice) }
+        c.sync.syncIfSignedIn()
+    }
+
     suspend fun assess(energy: Int, soreness: Int): ReadinessResult {
         val b = c.health.baseline()
         return ReadinessEngine.assess(_state.value.recovery, b.restingHr, b.hrv, energy, soreness)
@@ -107,6 +124,7 @@ fun TodayScreen(onOpenWorkout: () -> Unit, onOpenOnboarding: () -> Unit, modifie
     val vm = appViewModel { TodayViewModel(it) }
     val s by vm.state.collectAsStateWithLifecycle()
     var checkIn by remember { mutableStateOf(false) }
+    var logClass by remember { mutableStateOf(false) }
     val permissions = rememberLauncherForActivityResult(HealthConnectManager.requestContract()) { vm.refresh() }
 
     LaunchedEffect(Unit) { vm.refresh() }
@@ -133,34 +151,63 @@ fun TodayScreen(onOpenWorkout: () -> Unit, onOpenOnboarding: () -> Unit, modifie
         s.error?.let { item { Text(it, color = MaterialTheme.colorScheme.error) } }
         s.plan?.let { plan ->
             item {
-                Text(plan.day?.day?.name ?: "No program", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                plan.day?.day?.focus?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                HeroCard(
+                    title = plan.day?.day?.name ?: "No program",
+                    subtitle = plan.day?.day?.focus?.takeIf { it.isNotBlank() },
+                    detail = "${plan.items.size} exercises · ${plan.items.sumOf { it.sets }} sets · ${s.location.label}",
+                    button = if (s.workoutInProgress) "Resume workout" else "Start workout",
+                    enabled = plan.items.isNotEmpty() || s.workoutInProgress,
+                    onClick = { if (s.workoutInProgress) onOpenWorkout() else checkIn = true },
+                )
             }
             items(plan.items, key = { it.slot?.id ?: it.exercise.id }) { item ->
-                SectionCard {
-                    Text(item.exercise.name, style = MaterialTheme.typography.titleMedium)
+                AccentCard(patternColor(item.exercise.pattern)) {
+                    Text(item.exercise.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     val target = if (Loading.isLoaded(item.exercise.loadType) && item.recommendation.weightKg > 0) {
-                        " @ ${Loading.display(item.recommendation.weightKg, s.units)}"
+                        "  @ ${Loading.display(item.recommendation.weightKg, s.units)}"
                     } else ""
-                    Text("${item.sets} x ${item.repLow}-${item.repHigh}$target")
-                    if (item.substituted) AssistChip(onClick = {}, label = { Text("Swapped from ${item.original.name} for ${s.location.label}") })
+                    Text("${item.sets} sets × ${item.repLow}-${item.repHigh}$target", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (item.substituted) Text("Swapped from ${item.original.name}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
                     if (!item.fits) Text("Nothing in the library fits this location; ask Coach for an alternative.", color = MaterialTheme.colorScheme.error)
                 }
             }
         }
         item {
-            Button(
-                onClick = { if (s.workoutInProgress) onOpenWorkout() else checkIn = true },
-                enabled = s.plan?.items?.isNotEmpty() == true || s.workoutInProgress,
-                modifier = Modifier.fillMaxWidth().height(56.dp),
-            ) { Text(if (s.workoutInProgress) "Resume workout" else "Start workout") }
-            Spacer(Modifier.height(96.dp))
+            OutlinedButton(onClick = { logClass = true }, modifier = Modifier.fillMaxWidth()) { Text("Log a class (yoga, cycling...)") }
+            s.notice?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary, modifier = Modifier.padding(top = 6.dp)) }
         }
+        item { Spacer(Modifier.height(96.dp)) }
     }
 
+    if (logClass) {
+        ModalBottomSheet(onDismissRequest = { logClass = false }) {
+            LogClassSheet(onSave = { type, minutes, daysAgo -> logClass = false; vm.logActivity(type, minutes, daysAgo) })
+        }
+    }
     if (checkIn) {
         ModalBottomSheet(onDismissRequest = { checkIn = false }) {
             ReadinessCheckInSheet(vm, onStarted = { checkIn = false; vm.refresh(); onOpenWorkout() })
+        }
+    }
+}
+
+@Composable
+private fun HeroCard(title: String, subtitle: String?, detail: String, button: String, enabled: Boolean, onClick: () -> Unit) {
+    androidx.compose.material3.Card(Modifier.fillMaxWidth()) {
+        Column(
+            Modifier.fillMaxWidth().background(HeroBrush).padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text("Today", style = MaterialTheme.typography.labelLarge, color = Color.White)
+            Text(title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = Color.White)
+            subtitle?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = Color.White) }
+            Text(detail, style = MaterialTheme.typography.labelLarge, color = Color.White)
+            Spacer(Modifier.height(6.dp))
+            Button(
+                onClick = onClick, enabled = enabled,
+                colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = HeroStart),
+                modifier = Modifier.fillMaxWidth().height(52.dp),
+            ) { Text(button, fontWeight = FontWeight.Bold) }
         }
     }
 }
@@ -190,8 +237,8 @@ private fun RecoveryCard(s: TodayState, onConnect: () -> Unit) {
 @Composable
 private fun Metric(label: String, value: String?) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(value ?: "--", style = MaterialTheme.typography.titleMedium)
-        Text(label, style = MaterialTheme.typography.labelSmall)
+        Text(value ?: "--", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.secondary)
+        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -237,6 +284,29 @@ private fun ScaleRow(label: String, options: List<String>, selected: Int, onSele
                 selected = selected == i + 1, onClick = { onSelect(i + 1) },
                 shape = SegmentedButtonDefaults.itemShape(i, options.size),
             ) { Text(text, style = MaterialTheme.typography.labelSmall) }
+        }
+    }
+}
+
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun LogClassSheet(onSave: (com.swoll.app.domain.ActivityType, Int, Int) -> Unit) {
+    var type by remember { mutableStateOf<com.swoll.app.domain.ActivityType?>(null) }
+    var minutes by remember { mutableIntStateOf(60) }
+    var daysAgo by remember { mutableIntStateOf(0) }
+    Column(Modifier.padding(16.dp).padding(bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Log a class", style = MaterialTheme.typography.titleLarge)
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            com.swoll.app.domain.ActivityType.entries.forEach { t ->
+                androidx.compose.material3.FilterChip(selected = type == t, onClick = { type = t }, label = { Text(t.label) })
+            }
+        }
+        com.swoll.app.ui.common.Stepper("minutes", minutes.toString(),
+            onMinus = { minutes = (minutes - 5).coerceAtLeast(5) }, onPlus = { minutes = (minutes + 5).coerceAtMost(600) },
+            modifier = Modifier.fillMaxWidth())
+        ScaleRow("When", listOf("Today", "Yesterday"), daysAgo + 1) { daysAgo = it - 1 }
+        Button(onClick = { type?.let { onSave(it, minutes, daysAgo) } }, enabled = type != null, modifier = Modifier.fillMaxWidth()) {
+            Text(type?.let { "Log ${it.label}" } ?: "Pick a class")
         }
     }
 }

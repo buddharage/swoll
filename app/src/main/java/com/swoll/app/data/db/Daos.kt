@@ -116,6 +116,9 @@ interface SessionDao {
     suspend fun sessionExercise(id: String): SessionExerciseEntity?
 
     @Upsert suspend fun upsertExercises(rows: List<SessionExerciseEntity>)
+
+    @Query("UPDATE session_exercises SET deletedAt = :now, updatedAt = :now WHERE sessionId = :sessionId AND deletedAt IS NULL")
+    suspend fun tombstoneExercises(sessionId: String, now: Long)
 }
 
 @Dao
@@ -169,6 +172,9 @@ interface SetLogDao {
 
     @Query("SELECT DISTINCT exerciseId FROM set_logs WHERE deletedAt IS NULL")
     suspend fun exercisesWithHistory(): List<String>
+
+    @Query("UPDATE set_logs SET deletedAt = :now, updatedAt = :now WHERE sessionId = :sessionId AND deletedAt IS NULL")
+    suspend fun tombstoneForSession(sessionId: String, now: Long)
 }
 
 @Dao

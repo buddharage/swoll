@@ -87,6 +87,24 @@ enum class LoadType {
 @Serializable
 enum class Units { LB, KG }
 
+/** Classes and cardio logged as a whole session. MET values are Compendium of Physical Activities estimates. */
+@Serializable
+enum class ActivityType(val label: String, val met: Double) {
+    YOGA("Yoga", 2.5),
+    CYCLING("Cycling / spin", 7.0),
+    PILATES("Pilates", 3.0),
+    HIIT("HIIT / bootcamp", 8.0),
+    RUNNING("Running", 9.0),
+    WALKING("Walking", 3.5),
+    SWIMMING("Swimming", 6.0),
+    DANCE("Dance", 6.5),
+    BOXING("Boxing / kickboxing", 7.5),
+    OTHER("Other", 4.0),
+}
+
+@Serializable
+enum class Sex(val label: String) { MALE("Male"), FEMALE("Female") }
+
 @Serializable
 enum class ReadinessScale(val label: String) {
     NORMAL("Full session"),

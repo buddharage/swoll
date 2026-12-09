@@ -65,10 +65,15 @@ data class UserProfileEntity(
     val units: Units = Units.LB,
     val currentLocation: Location = Location.GYM,
     val bodyWeightKg: Double? = null,
+    val birthYear: Int? = null,
+    val sex: com.swoll.app.domain.Sex? = null,
+    val heightCm: Double? = null,
     val onboarded: Boolean = false,
     val updatedAt: Long = System.currentTimeMillis(),
     val deletedAt: Long? = null,
 ) {
+    val age: Int? get() = birthYear?.let { java.time.Year.now().value - it }
+
     companion object { const val PROFILE_ID = "profile" }
 }
 
@@ -141,6 +146,8 @@ data class WorkoutSessionEntity(
     val activeKcal: Double? = null,
     val totalKcal: Double? = null,
     val healthConnectRecordId: String? = null,
+    /** Set for a logged class (yoga, cycling...); null for a strength workout. */
+    val activity: com.swoll.app.domain.ActivityType? = null,
     val updatedAt: Long = System.currentTimeMillis(),
     val deletedAt: Long? = null,
 )

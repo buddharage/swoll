@@ -94,6 +94,29 @@ class HealthConnectManagerTest {
     private fun sleep(start: Instant, length: Duration) =
         SleepSessionRecord(start, ZoneOffset.UTC, start.plus(length), ZoneOffset.UTC, Metadata.manualEntry())
 
+    @Test fun deleteWorkoutRemovesSessionAndBothCalorieRecords() = runTest {
+        val (m, client) = manager(HealthConnectManager.PERMISSIONS)
+        m.writeWorkout(workout())
+        assertTrue(m.deleteWorkout("abc"))
+        val range = TimeRangeFilter.between(now.minus(Duration.ofHours(2)), now.plus(Duration.ofHours(2)))
+        assertEquals(0, client.readRecords(ReadRecordsRequest(ExerciseSessionRecord::class, range)).records.size)
+        assertEquals(0, client.readRecords(ReadRecordsRequest(ActiveCaloriesBurnedRecord::class, range)).records.size)
+        assertEquals(0, client.readRecords(ReadRecordsRequest(TotalCaloriesBurnedRecord::class, range)).records.size)
+    }
+
+    @Test fun classIsWrittenWithItsExerciseType() = runTest {
+        val (m, client) = manager(HealthConnectManager.PERMISSIONS)
+        m.writeWorkout(workout().copy(activity = com.swoll.app.domain.ActivityType.YOGA))
+        val range = TimeRangeFilter.between(now.minus(Duration.ofHours(2)), now.plus(Duration.ofHours(2)))
+        val session = client.readRecords(ReadRecordsRequest(ExerciseSessionRecord::class, range)).records.single()
+        assertEquals(ExerciseSessionRecord.EXERCISE_TYPE_YOGA, session.exerciseType)
+    }
+
+    @Test fun deleteWorkoutSkippedWithoutPermission() = runTest {
+        val (m, _) = manager(emptySet())
+        assertEquals(false, m.deleteWorkout("abc"))
+    }
+
     private fun workout() = WorkoutForHealth(
         "abc", "Swoll: Day A", Location.GYM, false, now.minus(Duration.ofMinutes(50)), now, 200.0, 260.0,
     )

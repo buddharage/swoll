@@ -48,7 +48,7 @@ object Schema {
 
 interface ToolRegistry {
     val byName: Map<String, CoachTool>
-    fun describe(tool: CoachTool, input: JsonObject): String
+    suspend fun describe(tool: CoachTool, input: JsonObject): String
 }
 
 /** Tool definitions and dispatch. Names and argument shapes match the MCP server where they overlap. */
@@ -105,6 +105,9 @@ class CoachTools(private val a: AppActions) : ToolRegistry {
                 "injuries" to Schema.str("Injuries or mobility limits; empty string if none."),
                 "units" to Schema.enumOf("Weight units.", listOf("lb", "kg")),
                 "body_weight" to Schema.num("Body weight in the units given or the user's current units."),
+                "age" to Schema.int("Age in years."),
+                "sex" to Schema.enumOf("Sex, for calorie estimates and programming.", listOf("MALE", "FEMALE")),
+                "height" to Schema.num("Height: inches if the units are lb, centimetres if kg."),
                 "home_equipment" to Schema.arr("Full list of equipment at home.", Schema.enumOf("Equipment", equipment)),
                 "gym_equipment" to Schema.arr("Full list of equipment at the gym.", Schema.enumOf("Equipment", equipment)),
                 "mark_onboarded" to Schema.bool("True once onboarding is complete."),
@@ -113,7 +116,9 @@ class CoachTools(private val a: AppActions) : ToolRegistry {
                 name = it.str("name"), goals = it.str("goals"), daysPerWeek = it.int("days_per_week"),
                 sessionMinutes = it.int("session_minutes"), injuries = it.str("injuries"),
                 units = it.str("units")?.let { u -> if (u == "kg") Units.KG else Units.LB },
-                bodyWeight = it.num("body_weight"), homeEquipment = it.equipment("home_equipment"),
+                bodyWeight = it.num("body_weight"), age = it.int("age"),
+                sex = it.str("sex")?.let(com.swoll.app.domain.Sex::valueOf), height = it.num("height"),
+                homeEquipment = it.equipment("home_equipment"),
                 gymEquipment = it.equipment("gym_equipment"), markOnboarded = it.bool("mark_onboarded"),
             ))
         },
@@ -170,6 +175,20 @@ class CoachTools(private val a: AppActions) : ToolRegistry {
             Schema.obj(mapOf("minutes_left" to Schema.int("Minutes the user has left.")), listOf("minutes_left")), strict = true) { a.compressWorkout(it.int("minutes_left") ?: 20) },
         CoachTool("finish_workout", "End and save the live workout, write it to Health Connect and show the summary. The user confirms first.",
             Schema.obj(emptyMap()), needsConfirmation = true, strict = true) { a.finishWorkout() },
+        CoachTool("abandon_workout", "Abandon the live workout without saving it: nothing logged in it counts toward history or progress. The user confirms first. To stop early but keep what was logged, use finish_workout instead.",
+            Schema.obj(emptyMap()), needsConfirmation = true) { a.abandonWorkout() },
+        CoachTool("log_activity", "Log a class or cardio session the user already did (yoga, cycling, pilates and so on). It counts toward their streak and is saved to Health Connect.",
+            Schema.obj(mapOf(
+                "type" to Schema.enumOf("Kind of class.", com.swoll.app.domain.ActivityType.entries.map { it.name }),
+                "minutes" to Schema.int("Duration in minutes, 5 to 600."),
+                "days_ago" to Schema.int("0 for today (default), 1 for yesterday, up to 30."),
+            ), listOf("type", "minutes"))) {
+            a.logActivity(com.swoll.app.domain.ActivityType.valueOf(it.req("type")), it.int("minutes") ?: 60, it.int("days_ago") ?: 0)
+        },
+        CoachTool("list_workouts", "List finished workouts, newest first, with session_id, date, sets and total weight lifted.",
+            Schema.obj(mapOf("limit" to Schema.int("How many, 1 to 30. Default 10.")))) { a.listWorkouts(it.int("limit") ?: 10) },
+        CoachTool("delete_workout", "Delete a finished workout from history, progress and Health Connect. Get session_id from list_workouts. The user confirms first.",
+            Schema.obj(mapOf("session_id" to Schema.str("From list_workouts.")), listOf("session_id")), needsConfirmation = true) { a.deleteWorkout(it.req("session_id")) },
         CoachTool("start_rest_timer", "Start the rest countdown with lock-screen controls.",
             Schema.obj(mapOf("seconds" to Schema.int("10 to 600."), "label" to Schema.str("What's next, e.g. 'Goblet Squat set 3'.")), listOf("seconds")), strict = true) {
             a.startRestTimer(it.int("seconds") ?: 90, it.str("label") ?: "Next set")
@@ -183,12 +202,15 @@ class CoachTools(private val a: AppActions) : ToolRegistry {
     override val byName: Map<String, CoachTool> = all.associateBy { it.name }
 
     /** One line for a confirm card, from the tool and its input. */
-    override fun describe(tool: CoachTool, input: JsonObject): String = when (tool.name) {
+    override suspend fun describe(tool: CoachTool, input: JsonObject): String = when (tool.name) {
         "save_program" -> runCatching { input.programSpec() }.getOrNull()?.let { p ->
             "Replace your program with \"${p.name}\": ${p.days.size} days a week for ${p.weeks} weeks (" +
                 p.days.joinToString("; ") { d -> "${d.name}: ${d.slots.size} exercises" } + ")."
         } ?: "Replace your program."
-        "finish_workout" -> "Finish and save this workout."
+        "finish_workout" -> "Finish and save this workout with what you've logged so far."
+        "abandon_workout" -> a.liveWorkoutName()?.let { "Abandon \"$it\"? Nothing logged in it will be saved." } ?: "Abandon the workout in progress."
+        "delete_workout" -> a.describeWorkout(input.str("session_id"))?.let { "Delete $it? It's removed from your history, progress and Health Connect." }
+            ?: "Delete a workout. (Swoll couldn't find it; approving will fail safely.)"
         else -> tool.name
     }
 }

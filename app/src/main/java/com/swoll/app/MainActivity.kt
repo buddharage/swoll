@@ -116,6 +116,11 @@ fun SwollNav() {
     LaunchedEffect(lifecycle) {
         lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
             val activeId = app.container.db.sessions().observeActive().map { it?.id }.distinctUntilChanged()
+            // Otherwise the day's summary only refreshes on the Today screen, so a weigh-in after it opened never syncs.
+            if (runCatching { app.container.health.manager.connected() }.getOrDefault(false)) {
+                runCatching { app.container.health.refreshToday() }
+                runCatching { app.container.health.refreshDays() }
+            }
             while (true) {
                 app.container.sync.syncIfSignedIn()
                 val wait = if (app.container.workouts.active() != null) LIVE_SYNC_MS else IDLE_SYNC_MS

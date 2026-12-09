@@ -9,6 +9,9 @@ import kotlinx.serialization.json.Json
 class Converters {
     private val json = Json
 
+    @TypeConverter fun jsonObjectToString(v: kotlinx.serialization.json.JsonObject): String = v.toString()
+    @TypeConverter fun stringToJsonObject(v: String): kotlinx.serialization.json.JsonObject = json.parseToJsonElement(v) as kotlinx.serialization.json.JsonObject
+
     @TypeConverter fun musclesToString(v: List<Muscle>): String = json.encodeToString(v)
     @TypeConverter fun stringToMuscles(v: String): List<Muscle> = json.decodeFromString(v)
 

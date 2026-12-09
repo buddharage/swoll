@@ -84,6 +84,8 @@ class CoachTools(private val a: AppActions) : ToolRegistry {
             Schema.obj(emptyMap())) { a.weeklyVolume() },
         CoachTool("get_recovery", "Read today's sleep, resting heart rate, HRV and steps from Health Connect, with 14-day averages. For how recovered each muscle is, use get_muscle_recovery.",
             Schema.obj(emptyMap())) { a.recovery() },
+        CoachTool("get_health", "Read everything Health Connect has per day, newest first: activity and calories, distance, heart rate, HRV, SpO2, respiratory rate, blood pressure and glucose, temperature, sleep, weight and body composition, VO2 max, food and water, and workouts logged by other apps. Keys carry their units; a missing key means no data that day.",
+            Schema.obj(mapOf("days" to Schema.int("Days to return, 1 to 90. Default 7.")))) { a.health(it.int("days") ?: 7) },
         CoachTool("get_muscle_recovery", "Read each muscle's estimated recovery (0-100%) from the last 48 hours of lifting; muscles not listed are fully recovered. Call before designing a one-off workout so it favours fresh muscles.",
             Schema.obj(emptyMap())) { a.muscleRecovery() },
         CoachTool("search_exercises", "Search the exercise library. Only exercise_id values returned here (or by other tools) are valid anywhere else.",

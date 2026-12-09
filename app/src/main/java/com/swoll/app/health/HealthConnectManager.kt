@@ -76,8 +76,15 @@ class HealthConnectManager(private val clientProvider: () -> HealthConnectClient
             c.features.getFeatureStatus(HealthConnectFeatures.FEATURE_READ_HEALTH_DATA_HISTORY) ==
                 HealthConnectFeatures.FEATURE_STATUS_AVAILABLE
         }.getOrDefault(false)
-        return if (history) PERMISSIONS else PERMISSIONS - HealthPermission.PERMISSION_READ_HEALTH_DATA_HISTORY
+        val unsupported = HealthDays.FEATURES.filterValues {
+            runCatching { c.features.getFeatureStatus(it) != HealthConnectFeatures.FEATURE_STATUS_AVAILABLE }.getOrDefault(true)
+        }.keys.map { HealthPermission.getReadPermission(it) }.toSet()
+        return (if (history) PERMISSIONS else PERMISSIONS - HealthPermission.PERMISSION_READ_HEALTH_DATA_HISTORY) - unsupported
     }
+
+    /** Every Coach-visible metric per day from [from] to today; empty without Health Connect. */
+    suspend fun readDays(from: java.time.LocalDate): HealthDays.Result =
+        client?.let { HealthDays.read(it, from) } ?: HealthDays.Result(emptyMap(), emptySet())
 
     suspend fun readRecovery(now: Instant = Instant.now(), zone: ZoneId = ZoneId.systemDefault()): RecoverySnapshot {
         val c = client ?: return RecoverySnapshot()
@@ -191,7 +198,7 @@ class HealthConnectManager(private val clientProvider: () -> HealthConnectClient
         val READ_TYPES: List<KClass<out Record>> = listOf(
             SleepSessionRecord::class, RestingHeartRateRecord::class, HeartRateVariabilityRmssdRecord::class,
             HeartRateRecord::class, StepsRecord::class, WeightRecord::class, BodyFatRecord::class,
-        )
+        ).let { (it + HealthDays.READ_TYPES).distinct() }
         val WRITE_TYPES: List<KClass<out Record>> = listOf(
             ExerciseSessionRecord::class, ActiveCaloriesBurnedRecord::class, TotalCaloriesBurnedRecord::class,
         )

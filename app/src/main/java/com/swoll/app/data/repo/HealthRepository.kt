@@ -1,6 +1,9 @@
 package com.swoll.app.data.repo
 
 import com.swoll.app.data.db.DailyRecoveryEntity
+import com.swoll.app.data.db.HealthDayEntity
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.jsonPrimitive
 import com.swoll.app.data.db.SwollDatabase
 import com.swoll.app.health.HealthConnectManager
 import com.swoll.app.health.RecoverySnapshot
@@ -47,6 +50,30 @@ class HealthRepository(private val db: SwollDatabase, val manager: HealthConnect
     suspend fun latestWeightKg(): Double? =
         runCatching { manager.readWeightHistory(365).lastOrNull()?.kg }.getOrNull()
             ?: db.recovery().since(LocalDate.now().toEpochDay() - 90).lastOrNull { it.weightKg != null }?.weightKg
+
+    /** Newest body fat percent, read the same way as [latestWeightKg]. */
+    suspend fun latestBodyFatPct(): Double? =
+        runCatching { manager.latestBodyFat()?.second }.getOrNull()
+            ?: healthDays(90).lastOrNull { "body_fat_pct" in it.data }?.data?.get("body_fat_pct")?.jsonPrimitive?.doubleOrNull
+
+    /**
+     * Rereads the last week (a month the first time) so late-syncing watches and scales still land, and writes only
+     * days that changed, so each app resume doesn't push a week of identical rows.
+     */
+    suspend fun refreshDays() {
+        val today = LocalDate.now()
+        val stored = db.recovery().healthDaysSince(today.toEpochDay() - 30).associateBy { it.id }
+        val from = today.minusDays(if (stored.isEmpty()) 30 else 7)
+        val read = manager.readDays(from)
+        val changed = read.days.mapNotNull { (d, fresh) ->
+            val old = stored[d.toString()]?.data
+            val data = com.swoll.app.health.HealthDays.merge(fresh, old, read.failedKeys)
+            if (old == data) null else HealthDayEntity(d.toString(), d.toEpochDay(), data)
+        }
+        if (changed.isNotEmpty()) db.recovery().upsertDays(changed)
+    }
+
+    suspend fun healthDays(days: Long): List<HealthDayEntity> = db.recovery().healthDaysSince(LocalDate.now().toEpochDay() - days)
 
     /** Health Connect is the source of truth for weight; the profile value is only a fallback when it has none. */
     suspend fun currentWeightKg(profileKg: Double?): Double? = latestWeightKg() ?: profileKg

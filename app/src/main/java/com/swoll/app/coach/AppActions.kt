@@ -50,6 +50,8 @@ class AppActions(private val c: AppContainer) {
             put("current_location", p.currentLocation.name)
             val hcKg = c.health.latestWeightKg()
             (hcKg ?: p.bodyWeightKg)?.let { put("body_weight", w(it)); put("body_weight_source", if (hcKg != null) "Health Connect" else "entered by user") }
+            c.health.latestBodyFatPct()?.let { put("body_fat_percent", r1(it)) }
+            com.swoll.app.domain.Bmi.of(hcKg ?: p.bodyWeightKg, p.heightCm)?.let { put("bmi", r1(it)) }
             p.age?.let { put("age", it) }
             p.birthDate?.let { put("birth_date", it) }
             p.sex?.let { put("sex", it.name) }
@@ -169,10 +171,21 @@ class AppActions(private val c: AppContainer) {
             t.sleepMinutes?.let { put("sleep_hours", r1(it / 60.0)) }
             t.restingHeartRate?.let { put("resting_hr", it) }
             t.hrvRmssdMs?.let { put("hrv_ms", it) }
+            t.avgHeartRate?.let { put("avg_hr_24h", r1(it)) }
             t.steps?.let { put("steps_today", it) }
             b.restingHr?.let { put("resting_hr_14d_avg", r1(it)) }
             b.hrv?.let { put("hrv_14d_avg", r1(it)) }
             if (t.isEmpty) put("note", "No Health Connect data for today.")
+        }
+    }
+
+    /** Every Health Connect metric per day, newest first; refreshes from Health Connect first when it can. */
+    suspend fun health(days: Int): JsonElement {
+        runCatching { c.health.refreshDays() }
+        return buildJsonArray {
+            c.health.healthDays(days.coerceIn(1, 90).toLong() - 1).reversed().forEach { d ->
+                add(buildJsonObject { put("date", d.id); d.data.forEach { (k, v) -> put(k, v) } })
+            }
         }
     }
 

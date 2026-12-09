@@ -17,6 +17,12 @@ internal fun clientLine(age: Int?, sex: com.swoll.app.domain.Sex?, weightKg: Dou
     return "client: age ${age ?: "unknown"}; sex ${sex?.name ?: "unknown"}; body weight $weight; height $height"
 }
 
+/** Body fat and BMI for context; null when neither is known. Not required like the client line, so never "unknown". */
+internal fun bodyLine(bodyFatPct: Double?, bmi: Double?): String? {
+    val parts = listOfNotNull(bodyFatPct?.let { "body fat ${"%.1f".format(it)}%" }, bmi?.let { "BMI ${"%.1f".format(it)}" })
+    return if (parts.isEmpty()) null else "body: " + parts.joinToString("; ")
+}
+
 class CoachRepository(private val c: AppContainer) {
     val actions = AppActions(c)
     val tools = CoachTools(actions)
@@ -64,14 +70,16 @@ class CoachRepository(private val c: AppContainer) {
         appendLine("screen: $screen")
         appendLine("local_time: ${ZonedDateTime.now().format(DateTimeFormatter.ofPattern("EEE yyyy-MM-dd HH:mm"))}")
         appendLine("location: ${p.currentLocation.name}; units: ${p.units.name.lowercase()}; onboarded: ${p.onboarded}")
-        appendLine(clientLine(p.age, p.sex, c.health.currentWeightKg(p.bodyWeightKg), p.heightCm, p.units))
+        val weightKg = c.health.currentWeightKg(p.bodyWeightKg)
+        appendLine(clientLine(p.age, p.sex, weightKg, p.heightCm, p.units))
+        bodyLine(c.health.latestBodyFatPct(), com.swoll.app.domain.Bmi.of(weightKg, p.heightCm))?.let { appendLine(it) }
         appendLine("health_notes: ${p.injuries.ifBlank { "none recorded" }}")
         com.swoll.app.domain.StartingLoad.cautions(p.injuries).forEach { appendLine("caution: $it") }
         val r = c.health.today()
         if (!r.isEmpty) {
             appendLine("recovery: " + listOfNotNull(
                 r.sleepMinutes?.let { "sleep ${it / 60}h${it % 60}m" }, r.restingHeartRate?.let { "resting HR ${it.toInt()}" },
-                r.hrvRmssdMs?.let { "HRV ${it.toInt()}ms" }, r.steps?.let { "steps $it" },
+                r.hrvRmssdMs?.let { "HRV ${it.toInt()}ms" }, r.avgHeartRate?.let { "avg HR ${it.toInt()}" }, r.steps?.let { "steps $it" },
             ).joinToString(", "))
         }
         c.workouts.live()?.let { live ->

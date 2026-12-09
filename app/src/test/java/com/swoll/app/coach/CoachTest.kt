@@ -83,6 +83,12 @@ class CoachToolsTest {
         )
     }
 
+    @Test fun bodyLineShowsWhatIsKnownAndIsOmittedOtherwise() {
+        assertEquals("body: body fat 29.5%; BMI 28.8", bodyLine(29.5, 28.84))
+        assertEquals("body: BMI 22.0", bodyLine(null, 22.0))
+        assertEquals(null, bodyLine(null, null))
+    }
+
     @Test fun parsesProgramSpec() {
         val input = Json.parseToJsonElement(
             """{"name":"P","weeks":6,"days":[{"name":"A","slots":[{"exercise_id":"goblet_squat","sets":3,"rep_low":8,"rep_high":12}]}]}""",

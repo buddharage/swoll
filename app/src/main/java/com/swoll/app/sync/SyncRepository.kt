@@ -1,6 +1,7 @@
 package com.swoll.app.sync
 
 import com.swoll.app.data.db.DailyRecoveryEntity
+import com.swoll.app.data.db.HealthDayEntity
 import com.swoll.app.data.db.LocationEquipmentEntity
 import com.swoll.app.data.db.ProgramDayEntity
 import com.swoll.app.data.db.ProgramEntity
@@ -74,6 +75,7 @@ class SyncRepository(private val dao: SyncDao, private val remote: SyncRemote) {
         Table("swoll_set_logs", SetLogEntity.serializer(), dao::setLogs, dao::setLogStamp, dao::upsertSetLogs, { it.id }, { it.updatedAt }),
         Table("swoll_readiness_checkins", ReadinessCheckInEntity.serializer(), dao::checkIns, dao::checkInStamp, dao::upsertCheckIns, { it.id }, { it.updatedAt }),
         Table("swoll_daily_recovery", DailyRecoveryEntity.serializer(), dao::recovery, dao::recoveryStamp, dao::upsertRecovery, { it.id }, { it.updatedAt }),
+        Table("swoll_health_days", HealthDayEntity.serializer(), dao::healthDays, dao::healthDayStamp, dao::upsertHealthDays, { it.id }, { it.updatedAt }),
     )
 
     val tableNames: List<String> get() = tables.map { it.name }

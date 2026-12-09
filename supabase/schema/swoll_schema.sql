@@ -173,10 +173,21 @@ create table if not exists public.swoll_daily_recovery (
   primary key (user_id, id)
 );
 
+-- Added in app 0.16.0: every Health Connect metric per day (HealthDays in the app), for Coach and the MCP server.
+create table if not exists public.swoll_health_days (
+  user_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  id text not null,
+  epoch_day bigint not null,
+  data jsonb not null default '{}'::jsonb,
+  updated_at bigint not null,
+  deleted_at bigint,
+  primary key (user_id, id)
+);
+
 select public.swoll_owner_policy(t) from unnest(array[
   'swoll_user_profile', 'swoll_location_equipment', 'swoll_programs', 'swoll_program_days',
   'swoll_program_slots', 'swoll_workout_sessions', 'swoll_session_exercises', 'swoll_set_logs',
-  'swoll_readiness_checkins', 'swoll_daily_recovery'
+  'swoll_readiness_checkins', 'swoll_daily_recovery', 'swoll_health_days'
 ]) as t;
 
 -- Shared exercise library: readable by any signed-in user, written only by the seed script.

@@ -67,7 +67,7 @@ async function assertExercises(db: Db, ids: string[]) {
 }
 
 const STAMPED_TABLES = ['swoll_user_profile', 'swoll_location_equipment', 'swoll_programs', 'swoll_program_days', 'swoll_program_slots',
-  'swoll_workout_sessions', 'swoll_session_exercises', 'swoll_set_logs', 'swoll_readiness_checkins', 'swoll_daily_recovery']
+  'swoll_workout_sessions', 'swoll_session_exercises', 'swoll_set_logs', 'swoll_readiness_checkins', 'swoll_daily_recovery', 'swoll_health_days']
 
 /**
  * updated_at for a write: now, or just past the newest stamp the phone has pushed if its clock runs ahead of ours.
@@ -89,15 +89,18 @@ export const CLIENT_RULE = "Fit it to the user's age, sex and body weight (the c
 /**
  * Age, sex, weight and height as the app uses them. Weight is the latest Health Connect weigh-in synced in the last
  * 90 days, falling back to the profile value, the same rule as HealthRepository.currentWeightKg in the app.
+ * Body fat and BMI are context only, so they never go in `unknown`.
  */
 async function client(db: Db) {
   const today = Math.floor(Date.now() / 86400000)
-  const [{ data: p, error }, { data: weighIn, error: e2 }] = await Promise.all([
+  const [{ data: p, error }, { data: weighIn, error: e2 }, { data: fat, error: e3 }] = await Promise.all([
     db.from('swoll_user_profile').select('units, birth_date, birth_year, sex, height_cm, body_weight_kg, injuries').eq('id', 'profile').maybeSingle(),
     db.from('swoll_daily_recovery').select('weight_kg').not('weight_kg', 'is', null).is('deleted_at', null)
       .gte('epoch_day', today - 90).order('epoch_day', { ascending: false }).limit(1),
+    db.from('swoll_health_days').select('body_fat_pct:data->body_fat_pct').not('data->body_fat_pct', 'is', null).is('deleted_at', null)
+      .gte('epoch_day', today - 90).order('epoch_day', { ascending: false }).limit(1),
   ])
-  fail(error); fail(e2)
+  fail(error); fail(e2); fail(e3)
   const u = p?.units === 'KG' ? 'KG' : 'LB'
   const lb = u === 'LB'
   const hcKg: number | null = weighIn?.[0]?.weight_kg ?? null
@@ -108,6 +111,8 @@ async function client(db: Db) {
     age = n.getUTCFullYear() - b.getUTCFullYear() - (n.getUTCMonth() < b.getUTCMonth() || (n.getUTCMonth() === b.getUTCMonth() && n.getUTCDate() < b.getUTCDate()) ? 1 : 0)
   } else if (p?.birth_year != null) age = new Date().getUTCFullYear() - p.birth_year
   const heightCm: number | null = p?.height_cm ?? null
+  const bodyFatPct: number | null = fat?.[0]?.body_fat_pct ?? null
+  const bmi = weightKg != null && heightCm != null && heightCm > 0 ? round1(weightKg / (heightCm / 100) ** 2) : null
   const sex: string | null = p?.sex ?? null
   const unknown = [age == null && 'age', sex == null && 'sex', weightKg == null && 'body_weight'].filter(Boolean)
   return {
@@ -116,6 +121,7 @@ async function client(db: Db) {
       age, sex, body_weight: weightKg == null ? null : toUser(weightKg, u),
       body_weight_source: hcKg != null ? 'Health Connect' : weightKg != null ? 'entered by user' : null,
       [lb ? 'height_inches' : 'height_cm']: heightCm == null ? null : round1(lb ? heightCm / 2.54 : heightCm),
+      body_fat_percent: bodyFatPct == null ? null : round1(bodyFatPct), bmi,
       ...(unknown.length ? { unknown } : {}),
       rule: CLIENT_RULE,
     },
@@ -178,7 +184,7 @@ function mondayMillis(now = new Date()) {
 
 export function registerTools(server: McpServer, db: Db) {
   server.registerTool('get_profile', {
-    description: "Read the user's Swoll profile: goals, schedule, injuries, units, equipment and warm-up per location, and a client block with age, sex, body weight and height that every program or workout change must fit.",
+    description: "Read the user's Swoll profile: goals, schedule, injuries, units, equipment and warm-up per location, and a client block with age, sex, body weight and height that every program or workout change must fit, plus body fat and BMI for context.",
     inputSchema: z.object({}), annotations: { readOnlyHint: true },
   }, async () => {
     const [{ data: p, error }, { data: eq }] = await Promise.all([
@@ -308,12 +314,23 @@ export function registerTools(server: McpServer, db: Db) {
   })
 
   server.registerTool('get_recovery', {
-    description: 'Read daily recovery summaries synced from Health Connect (sleep, resting HR, HRV, steps, weight).',
+    description: 'Read daily recovery summaries synced from Health Connect (sleep, resting HR, HRV, average HR, steps, weight). For everything else Health Connect has, use get_health.',
     inputSchema: z.object({ days: z.number().int().min(1).max(90).default(14) }), annotations: { readOnlyHint: true },
   }, async ({ days }) => {
-    const { data, error } = await db.from('swoll_daily_recovery').select('id, sleep_minutes, resting_heart_rate, hrv_rmssd_ms, steps, weight_kg').is('deleted_at', null).order('epoch_day', { ascending: false }).limit(days)
+    const { data, error } = await db.from('swoll_daily_recovery').select('id, sleep_minutes, resting_heart_rate, hrv_rmssd_ms, avg_heart_rate, steps, weight_kg').is('deleted_at', null).order('epoch_day', { ascending: false }).limit(days)
     fail(error)
     return text((data ?? []).map((r: Db) => ({ date: r.id, ...r, id: undefined })))
+  })
+
+  server.registerTool('get_health', {
+    description: 'Read everything Health Connect has per day, newest first: activity and calories, distance, heart rate, HRV, SpO2, respiratory rate, blood pressure and glucose, temperature, sleep, weight and body composition, VO2 max, food and water, and workouts logged by other apps. Keys carry their units; a missing key means no data that day.',
+    inputSchema: z.object({ days: z.number().int().min(1).max(90).default(7) }), annotations: { readOnlyHint: true },
+  }, async ({ days }) => {
+    const today = Math.floor(Date.now() / 86400000)
+    const { data, error } = await db.from('swoll_health_days').select('id, data').is('deleted_at', null)
+      .gte('epoch_day', today - days + 1).order('epoch_day', { ascending: false })
+    fail(error)
+    return text((data ?? []).map((r: Db) => ({ date: r.id, ...r.data })))
   })
 
   server.registerTool('search_exercises', {

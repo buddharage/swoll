@@ -1,6 +1,7 @@
 package com.swoll.app.sync
 
 import com.swoll.app.data.db.DailyRecoveryEntity
+import com.swoll.app.data.db.HealthDayEntity
 import com.swoll.app.data.db.LocationEquipmentEntity
 import com.swoll.app.data.db.ProgramDayEntity
 import com.swoll.app.data.db.ProgramEntity
@@ -38,6 +39,7 @@ private class MemoryDao : SyncDao {
     override suspend fun setLogs(since: Long) = sets.values.filter { it.updatedAt > since }
     override suspend fun checkIns(since: Long) = emptyList<ReadinessCheckInEntity>()
     override suspend fun recovery(since: Long) = emptyList<DailyRecoveryEntity>()
+    override suspend fun healthDays(since: Long) = emptyList<HealthDayEntity>()
     override suspend fun upsertProfile(rows: List<UserProfileEntity>) { rows.forEach { profile[it.id] = it } }
     override suspend fun upsertLocationEquipment(rows: List<LocationEquipmentEntity>) {}
     override suspend fun upsertPrograms(rows: List<ProgramEntity>) { rows.forEach { programs[it.id] = it } }
@@ -48,6 +50,7 @@ private class MemoryDao : SyncDao {
     override suspend fun upsertSetLogs(rows: List<SetLogEntity>) { rows.forEach { sets[it.id] = it } }
     override suspend fun upsertCheckIns(rows: List<ReadinessCheckInEntity>) {}
     override suspend fun upsertRecovery(rows: List<DailyRecoveryEntity>) {}
+    override suspend fun upsertHealthDays(rows: List<HealthDayEntity>) {}
     override suspend fun profileStamp(id: String) = profile[id]?.updatedAt
     override suspend fun locationEquipmentStamp(id: String): Long? = null
     override suspend fun programStamp(id: String) = programs[id]?.updatedAt
@@ -58,6 +61,7 @@ private class MemoryDao : SyncDao {
     override suspend fun setLogStamp(id: String) = sets[id]?.updatedAt
     override suspend fun checkInStamp(id: String): Long? = null
     override suspend fun recoveryStamp(id: String): Long? = null
+    override suspend fun healthDayStamp(id: String): Long? = null
 }
 
 private class MemoryRemote : SyncRemote {

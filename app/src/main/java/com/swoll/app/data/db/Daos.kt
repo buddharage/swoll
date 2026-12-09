@@ -181,6 +181,11 @@ interface SetLogDao {
 interface RecoveryDao {
     @Upsert suspend fun upsert(row: DailyRecoveryEntity)
 
+    @Upsert suspend fun upsertDays(rows: List<HealthDayEntity>)
+
+    @Query("SELECT * FROM health_days WHERE epochDay >= :fromDay AND deletedAt IS NULL ORDER BY epochDay")
+    suspend fun healthDaysSince(fromDay: Long): List<HealthDayEntity>
+
     @Query("SELECT * FROM daily_recovery WHERE epochDay = :epochDay AND deletedAt IS NULL")
     suspend fun forDay(epochDay: Long): DailyRecoveryEntity?
 
@@ -223,6 +228,7 @@ interface SyncDao {
     @Query("SELECT * FROM set_logs WHERE updatedAt > :since") suspend fun setLogs(since: Long): List<SetLogEntity>
     @Query("SELECT * FROM readiness_checkins WHERE updatedAt > :since") suspend fun checkIns(since: Long): List<ReadinessCheckInEntity>
     @Query("SELECT * FROM daily_recovery WHERE updatedAt > :since") suspend fun recovery(since: Long): List<DailyRecoveryEntity>
+    @Query("SELECT * FROM health_days WHERE updatedAt > :since") suspend fun healthDays(since: Long): List<HealthDayEntity>
 
     @Upsert suspend fun upsertProfile(rows: List<UserProfileEntity>)
     @Upsert suspend fun upsertLocationEquipment(rows: List<LocationEquipmentEntity>)
@@ -234,6 +240,7 @@ interface SyncDao {
     @Upsert suspend fun upsertSetLogs(rows: List<SetLogEntity>)
     @Upsert suspend fun upsertCheckIns(rows: List<ReadinessCheckInEntity>)
     @Upsert suspend fun upsertRecovery(rows: List<DailyRecoveryEntity>)
+    @Upsert suspend fun upsertHealthDays(rows: List<HealthDayEntity>)
 
     @Query("SELECT * FROM programs WHERE isActive = 1 AND deletedAt IS NULL") suspend fun activePrograms(): List<ProgramEntity>
 
@@ -247,4 +254,5 @@ interface SyncDao {
     @Query("SELECT updatedAt FROM set_logs WHERE id = :id") suspend fun setLogStamp(id: String): Long?
     @Query("SELECT updatedAt FROM readiness_checkins WHERE id = :id") suspend fun checkInStamp(id: String): Long?
     @Query("SELECT updatedAt FROM daily_recovery WHERE id = :id") suspend fun recoveryStamp(id: String): Long?
+    @Query("SELECT updatedAt FROM health_days WHERE id = :id") suspend fun healthDayStamp(id: String): Long?
 }

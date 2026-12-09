@@ -33,11 +33,11 @@ class PermissionsRationaleActivity : ComponentActivity() {
     }
 
     companion object {
-        const val PRIVACY_POLICY = """Swoll reads sleep, resting heart rate and heart rate variability to judge how recovered you are before a workout. It reads heart rate and steps for the daily summary below, and shows steps on the Today screen. It reads body weight to set starting weights and estimate calories, and shows your body weight, BMI and body fat on the Progress screen. Body fat stays on this phone.
+        const val PRIVACY_POLICY = """Swoll reads sleep, resting heart rate and heart rate variability to judge how recovered you are before a workout. It reads body weight to set starting weights and estimate calories, and shows your body weight, BMI and body fat on the Progress screen. Everything else it can read (activity, calories, distance, heart rate, blood oxygen, breathing rate, blood pressure and glucose, temperature, body composition, VO2 max, food, water, mindfulness and other apps' workouts) goes into the daily summaries below so the AI coach can see it. Swoll doesn't read menstrual, fertility or sexual activity data.
 
 Swoll writes each finished workout as an exercise session with active and total calories, so it shows up alongside your other activity.
 
-A daily summary (sleep minutes, resting heart rate, HRV, average heart rate, steps, weight) is stored on this phone and synced to your own Supabase project when you sign in to sync. The same summary is sent to the AI coach (Anthropic's Claude API, using your own API key) when you ask it for advice.
+Daily summaries of all of this are stored on this phone and synced to your own Supabase project when you sign in to sync. They are sent to the AI coach (Anthropic's Claude API, using your own API key) when you ask it for advice, and to any AI app you connect to Swoll's MCP server.
 
 Nothing is sold or shared with anyone else. You can revoke any permission at any time in Health Connect."""
     }

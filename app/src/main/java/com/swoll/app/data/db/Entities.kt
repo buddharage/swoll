@@ -225,6 +225,17 @@ data class DailyRecoveryEntity(
     val deletedAt: Long? = null,
 )
 
+/** Everything Health Connect has for one day (see HealthDays); id is the ISO date, like daily_recovery. */
+@Serializable
+@Entity(tableName = "health_days")
+data class HealthDayEntity(
+    @PrimaryKey val id: String,
+    val epochDay: Long,
+    val data: kotlinx.serialization.json.JsonObject,
+    val updatedAt: Long = System.currentTimeMillis(),
+    val deletedAt: Long? = null,
+)
+
 /** Local only: never synced. */
 @Entity(tableName = "chat_messages", indices = [Index("conversation")])
 data class ChatMessageEntity(

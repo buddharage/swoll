@@ -483,6 +483,7 @@ private fun SetLogger(e: LiveExercise, units: Units, vm: WorkoutViewModel) {
             onEntered = { reps = it.toInt().coerceAtMost(500) },
         )
     }
+    if (timed) HoldTimer(e.entry.id, key, prefill.reps) { reps = it }
     if (!warmup) RpeSlider(rpe) { rpe = it }
     Button(
         onClick = {
@@ -493,6 +494,41 @@ private fun SetLogger(e: LiveExercise, units: Units, vm: WorkoutViewModel) {
         enabled = !e.complete,
         modifier = Modifier.fillMaxWidth().height(56.dp),
     ) { Text(if (warmup) "Log warm-up set" else "Log set ${e.workingDone + 1}") }
+}
+
+/**
+ * Count-up stopwatch for timed holds. Stopping it fills the seconds field, which stays editable before logging.
+ *
+ * Keeps the start time rather than a tick count, so elapsed time stays right while the screen is off.
+ */
+@Composable
+private fun HoldTimer(entryId: String, setKey: Int, target: Int, onStop: (Int) -> Unit) {
+    var startedAt by androidx.compose.runtime.saveable.rememberSaveable(entryId, setKey) { mutableStateOf<Long?>(null) }
+    var stoppedSecs by androidx.compose.runtime.saveable.rememberSaveable(entryId, setKey) { mutableIntStateOf(0) }
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    val start = startedAt
+    LaunchedEffect(start) { while (start != null) { now = System.currentTimeMillis(); delay(250) } }
+    val elapsed = if (start == null) stoppedSecs else ((now - start) / 1000).toInt()
+    val reached = target > 0 && elapsed >= target
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    // One buzz when the target passes, so a plank doesn't need eyes on the screen.
+    LaunchedEffect(start, reached) { if (start != null && reached) haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress) }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.weight(1f)) {
+            Text("%d:%02d".format(elapsed / 60, elapsed % 60), style = MaterialTheme.typography.displaySmall)
+            if (target > 0) Text(if (reached) "Target ${target}s reached" else "Target ${target}s", style = MaterialTheme.typography.bodySmall)
+        }
+        if (start == null) {
+            Button(onClick = { now = System.currentTimeMillis(); startedAt = now }) { Text(if (stoppedSecs > 0) "Restart" else "Start timer") }
+        } else {
+            Button(onClick = {
+                val secs = ((System.currentTimeMillis() - start) / 1000).toInt()
+                stoppedSecs = secs
+                startedAt = null
+                onStop(secs)
+            }) { Text("Stop") }
+        }
+    }
 }
 
 private val MAX_WEIGHT = mapOf(Units.LB to 2000.0, Units.KG to 1000.0)

@@ -337,9 +337,10 @@ private fun WorkoutRow(item: WorkoutListItem, units: Units, onOpen: () -> Unit, 
         Column(Modifier.weight(1f)) {
             Text(item.session.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
             val minutes = item.session.endedAt?.let { (it - item.session.startedAt) / 60_000 } ?: 0
+            val kcal = item.session.totalKcal?.let { " · ~${it.toInt()} kcal" } ?: ""
             Text(
-                if (item.session.activity != null) "${dateOf(item.session.startedAt)} · Class · $minutes min"
-                else "${dateOf(item.session.startedAt)} · ${item.session.location.label} · ${item.workingSets} sets · ${Loading.display(item.volumeKg, units)}",
+                if (item.session.activity != null) "${dateOf(item.session.startedAt)} · Class · $minutes min$kcal"
+                else "${dateOf(item.session.startedAt)} · ${item.session.location.label} · ${item.workingSets} sets · ${Loading.display(item.volumeKg, units)}$kcal",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }

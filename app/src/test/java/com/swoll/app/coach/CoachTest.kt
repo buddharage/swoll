@@ -65,6 +65,24 @@ class CoachToolsTest {
         )
     }
 
+    @Test fun clientLineGivesStatsInUserUnits() {
+        assertEquals(
+            "client: age 34; sex FEMALE; body weight 132.3 lb; height 65 in",
+            clientLine(34, com.swoll.app.domain.Sex.FEMALE, 60.0, 165.1, com.swoll.app.domain.Units.LB),
+        )
+        assertEquals(
+            "client: age 34; sex MALE; body weight 80 kg; height 180 cm",
+            clientLine(34, com.swoll.app.domain.Sex.MALE, 80.0, 180.0, com.swoll.app.domain.Units.KG),
+        )
+    }
+
+    @Test fun clientLineSaysWhatIsUnknown() {
+        assertEquals(
+            "client: age unknown; sex unknown; body weight unknown; height unknown",
+            clientLine(null, null, null, null, com.swoll.app.domain.Units.LB),
+        )
+    }
+
     @Test fun parsesProgramSpec() {
         val input = Json.parseToJsonElement(
             """{"name":"P","weeks":6,"days":[{"name":"A","slots":[{"exercise_id":"goblet_squat","sets":3,"rep_low":8,"rep_high":12}]}]}""",

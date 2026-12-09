@@ -6,7 +6,7 @@ import { createMcpHandler, McpServer } from 'npm:@modelcontextprotocol/server@^2
 import { pipeline } from 'npm:@supabase/middleware@1'
 import { withOAuthProtectedResource, withSupabase } from 'npm:@supabase/server@1'
 
-import { registerTools } from './tools.ts'
+import { registerTools, SERVER_INSTRUCTIONS } from './tools.ts'
 
 Deno.serve(
   pipeline(
@@ -14,7 +14,7 @@ Deno.serve(
     async (req, { supabase }) => {
       // Edge Functions are stateless, so build a fresh server per request.
       const handler = createMcpHandler(() => {
-        const server = new McpServer({ name: 'swoll', version: '0.1.0' })
+        const server = new McpServer({ name: 'swoll', version: '0.1.0' }, { instructions: SERVER_INSTRUCTIONS })
         registerTools(server, supabase)
         return server
       })

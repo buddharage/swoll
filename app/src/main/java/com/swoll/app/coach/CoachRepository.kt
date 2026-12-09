@@ -8,6 +8,15 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 
 /** Owns the two conversations and the live app context sent with each user message. */
+/** Age, sex, weight and height on every turn, so no program or workout change is made without them. */
+internal fun clientLine(age: Int?, sex: com.swoll.app.domain.Sex?, weightKg: Double?, heightCm: Double?, units: com.swoll.app.domain.Units): String {
+    val lb = units == com.swoll.app.domain.Units.LB
+    fun r(v: Double) = (Math.round(v * 10) / 10.0).let { if (it % 1.0 == 0.0) it.toLong().toString() else it.toString() }
+    val weight = weightKg?.let { "${r(com.swoll.app.domain.kgToUnit(it, units))} ${if (lb) "lb" else "kg"}" } ?: "unknown"
+    val height = heightCm?.let { if (lb) "${r(it / 2.54)} in" else "${r(it)} cm" } ?: "unknown"
+    return "client: age ${age ?: "unknown"}; sex ${sex?.name ?: "unknown"}; body weight $weight; height $height"
+}
+
 class CoachRepository(private val c: AppContainer) {
     val actions = AppActions(c)
     val tools = CoachTools(actions)
@@ -55,6 +64,7 @@ class CoachRepository(private val c: AppContainer) {
         appendLine("screen: $screen")
         appendLine("local_time: ${ZonedDateTime.now().format(DateTimeFormatter.ofPattern("EEE yyyy-MM-dd HH:mm"))}")
         appendLine("location: ${p.currentLocation.name}; units: ${p.units.name.lowercase()}; onboarded: ${p.onboarded}")
+        appendLine(clientLine(p.age, p.sex, c.health.currentWeightKg(p.bodyWeightKg), p.heightCm, p.units))
         val r = c.health.today()
         if (!r.isEmpty) {
             appendLine("recovery: " + listOfNotNull(

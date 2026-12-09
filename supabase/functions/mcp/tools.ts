@@ -2,6 +2,8 @@
 import type { McpServer } from 'npm:@modelcontextprotocol/server@^2.0.0'
 import { z } from 'npm:zod@^4.3.6'
 
+import { ACTIVITY_MET, estimateKcal } from './calories.ts'
+
 // deno-lint-ignore no-explicit-any
 type Db = any
 
@@ -11,6 +13,7 @@ const EQUIPMENT = ['BARBELL', 'SQUAT_RACK', 'BENCH', 'DUMBBELL', 'KETTLEBELL', '
 // Labels match ActivityType in the app, which names a logged class after its label.
 const ACTIVITY_LABELS = { YOGA: 'Yoga', CYCLING: 'Cycling / spin', PILATES: 'Pilates', HIIT: 'HIIT / bootcamp', RUNNING: 'Running', WALKING: 'Walking', SWIMMING: 'Swimming', DANCE: 'Dance', BOXING: 'Boxing / kickboxing', OTHER: 'Other' } as const
 const ACTIVITIES = Object.keys(ACTIVITY_LABELS) as [keyof typeof ACTIVITY_LABELS, ...(keyof typeof ACTIVITY_LABELS)[]]
+if (ACTIVITIES.some((a) => !(a in ACTIVITY_MET))) throw new Error('Every activity needs a MET value')
 // Matches EquipmentDefaults in the app: a location with no saved row uses these.
 const DEFAULT_EQUIPMENT: Record<string, readonly string[]> = { GYM: EQUIPMENT, HOME: ['DUMBBELL', 'BENCH', 'PULL_UP_BAR', 'RESISTANCE_BAND', 'MAT'], BODYWEIGHT: [] }
 const SYNC_NOTE = 'It reaches the phone on the next sync.'
@@ -58,6 +61,45 @@ async function clock(db: Db): Promise<number> {
   return Math.max(Date.now(), ...newest.map((n: number) => n + 1))
 }
 
+export const SERVER_INSTRUCTIONS = "Swoll is a beginner's strength-training app. Every program you write and every workout change you make must fit the user's age, sex and body weight, which get_profile, get_program and get_workout return in a client block. If any of them is unknown, ask the user before designing a program."
+export const CLIENT_RULE = "Fit it to the user's age, sex and body weight (the client block in get_profile, get_program and get_workout). If any of them is unknown, ask the user before designing a program."
+
+/**
+ * Age, sex, weight and height as the app uses them. Weight is the latest Health Connect weigh-in synced in the last
+ * 90 days, falling back to the profile value, the same rule as HealthRepository.currentWeightKg in the app.
+ */
+async function client(db: Db) {
+  const today = Math.floor(Date.now() / 86400000)
+  const [{ data: p, error }, { data: weighIn, error: e2 }] = await Promise.all([
+    db.from('swoll_user_profile').select('units, birth_date, birth_year, sex, height_cm, body_weight_kg').eq('id', 'profile').maybeSingle(),
+    db.from('swoll_daily_recovery').select('weight_kg').not('weight_kg', 'is', null).is('deleted_at', null)
+      .gte('epoch_day', today - 90).order('epoch_day', { ascending: false }).limit(1),
+  ])
+  fail(error); fail(e2)
+  const u = p?.units === 'KG' ? 'KG' : 'LB'
+  const lb = u === 'LB'
+  const hcKg: number | null = weighIn?.[0]?.weight_kg ?? null
+  const weightKg: number | null = hcKg ?? p?.body_weight_kg ?? null
+  let age: number | null = null
+  if (p?.birth_date) {
+    const b = new Date(`${p.birth_date}T00:00:00Z`), n = new Date()
+    age = n.getUTCFullYear() - b.getUTCFullYear() - (n.getUTCMonth() < b.getUTCMonth() || (n.getUTCMonth() === b.getUTCMonth() && n.getUTCDate() < b.getUTCDate()) ? 1 : 0)
+  } else if (p?.birth_year != null) age = new Date().getUTCFullYear() - p.birth_year
+  const heightCm: number | null = p?.height_cm ?? null
+  const sex: string | null = p?.sex ?? null
+  const unknown = [age == null && 'age', sex == null && 'sex', weightKg == null && 'body_weight'].filter(Boolean)
+  return {
+    age, sex, weightKg, heightCm,
+    block: {
+      age, sex, body_weight: weightKg == null ? null : toUser(weightKg, u),
+      body_weight_source: hcKg != null ? 'Health Connect' : weightKg != null ? 'entered by user' : null,
+      [lb ? 'height_inches' : 'height_cm']: heightCm == null ? null : round1(lb ? heightCm / 2.54 : heightCm),
+      ...(unknown.length ? { unknown } : {}),
+      rule: CLIENT_RULE,
+    },
+  }
+}
+
 /** Errors unless the update touched a row: RLS turns a missing or foreign id into zero rows, not an error. */
 async function updated(q: Promise<{ data: unknown[] | null; error: { message: string } | null }>, what: string) {
   const { data, error } = await q
@@ -88,9 +130,11 @@ async function workoutDetail(db: Db, session_id: string) {
   fail(error); fail(e2)
   const lib = await library(db)
   return text({
+    client: (await client(db)).block,
     session_id: s.id, name: s.name, started_at: new Date(s.started_at).toISOString(),
     ...(s.ended_at == null ? { in_progress: true } : { minutes: Math.round((s.ended_at - s.started_at) / 60000) }),
     location: s.location, notes: s.notes, ...(s.activity ? { class: s.activity } : {}),
+    ...(s.total_kcal == null ? {} : { estimated_kcal_burned: Math.round(s.total_kcal) }),
     exercises: (entries ?? []).map((e: Db) => ({
       session_exercise_id: e.id, exercise_id: e.exercise_id, name: lib.get(e.exercise_id)?.name ?? e.exercise_id,
       target_sets: e.target_sets, reps: `${e.rep_low}-${e.rep_high}`,
@@ -112,7 +156,7 @@ function mondayMillis(now = new Date()) {
 
 export function registerTools(server: McpServer, db: Db) {
   server.registerTool('get_profile', {
-    description: "Read the user's Swoll profile: goals, schedule, injuries, units, body weight and equipment per location.",
+    description: "Read the user's Swoll profile: goals, schedule, injuries, units, equipment per location, and a client block with age, sex, body weight and height that every program or workout change must fit.",
     inputSchema: z.object({}), annotations: { readOnlyHint: true },
   }, async () => {
     const [{ data: p, error }, { data: eq }] = await Promise.all([
@@ -122,14 +166,10 @@ export function registerTools(server: McpServer, db: Db) {
     fail(error)
     if (!p) return text('No profile yet. The user needs to sync from the Swoll app.')
     const saved = new Map((eq ?? []).map((r: Db) => [r.location, r.equipment]))
-    const lb = p.units === 'LB'
     return text({
       name: p.name, goals: p.goals, experience: p.experience, days_per_week: p.days_per_week, session_minutes: p.session_minutes,
       injuries: p.injuries, units: p.units.toLowerCase(), current_location: p.current_location,
-      body_weight: p.body_weight_kg == null ? null : toUser(p.body_weight_kg, p.units),
-      body_weight_note: 'If the phone has Health Connect weigh-ins, the app uses those instead of this value.',
-      birth_date: p.birth_date, sex: p.sex,
-      [lb ? 'height_inches' : 'height_cm']: p.height_cm == null ? null : round1(lb ? p.height_cm / 2.54 : p.height_cm),
+      birth_date: p.birth_date, client: (await client(db)).block,
       equipment: Object.fromEntries(LOCATIONS.map((l) => [l, saved.get(l) ?? DEFAULT_EQUIPMENT[l]])),
     })
   })
@@ -146,6 +186,7 @@ export function registerTools(server: McpServer, db: Db) {
     const { data: slots } = await db.from('swoll_program_slots').select('*').in('day_id', dayIds).is('deleted_at', null).order('position')
     const lib = await library(db)
     return text({
+      client: (await client(db)).block,
       name: prog.name, weeks: prog.weeks, description: prog.description,
       days: (days ?? []).map((d: Db) => ({
         day_id: d.id, name: d.name, focus: d.focus,
@@ -171,6 +212,7 @@ export function registerTools(server: McpServer, db: Db) {
       session_id: s.id, date: day(s.started_at), name: s.name, location: s.location,
       minutes: Math.round((s.ended_at - s.started_at) / 60000),
       ...(s.activity ? { class: s.activity } : {}), ...(s.notes ? { notes: s.notes } : {}),
+      ...(s.total_kcal == null ? {} : { estimated_kcal_burned: Math.round(s.total_kcal) }),
       exercises: Object.entries(
         (sets ?? []).filter((x: Db) => x.session_id === s.id && !x.is_warmup)
           .reduce((acc: Record<string, string[]>, x: Db) => {
@@ -264,7 +306,7 @@ export function registerTools(server: McpServer, db: Db) {
   })
 
   server.registerTool('save_program', {
-    description: 'Replace the active Swoll program. Confirm with the user before calling. Use exercise_id values from search_exercises; use gym exercises and the app swaps them for home automatically. The phone picks it up on its next sync.',
+    description: 'Replace the active Swoll program. Confirm with the user before calling. Use exercise_id values from search_exercises; use gym exercises and the app swaps them for home automatically. The phone picks it up on its next sync.' + ' ' + CLIENT_RULE,
     inputSchema: z.object({
       name: z.string().min(1), description: z.string().default(''), weeks: z.number().int().min(1).max(52),
       days: z.array(z.object({
@@ -291,11 +333,16 @@ export function registerTools(server: McpServer, db: Db) {
         return { id: crypto.randomUUID(), day_id: dayId, position: pos, pattern: lib.get(s.exercise_id).pattern, exercise_id: s.exercise_id, sets: s.sets, rep_low: s.rep_low, rep_high: s.rep_high, notes: s.notes, updated_at: now }
       }))).error)
     }
-    return text(`Saved and activated "${p.name}". It reaches the phone on the next sync.`)
+    const c = (await client(db)).block
+    return text({
+      result: `Saved and activated "${p.name}". ${SYNC_NOTE}`,
+      client: c,
+      ...(c.unknown ? { warning: `The program was written without the user's ${c.unknown.join(', ')}. Ask for them and adjust it.` } : {}),
+    })
   })
 
   server.registerTool('edit_program_slot', {
-    description: 'Change one slot of the active program (exercise, sets, rep range or cue). Get slot_id from get_program. Only include what changes.',
+    description: 'Change one slot of the active program (exercise, sets, rep range or cue). Get slot_id from get_program. Only include what changes.' + ' ' + CLIENT_RULE,
     inputSchema: z.object({
       slot_id: z.string(), exercise_id: z.string().optional(), sets: z.number().int().min(1).max(10).optional(),
       rep_low: z.number().int().min(1).optional(), rep_high: z.number().int().min(1).max(100).optional(),
@@ -336,7 +383,7 @@ export function registerTools(server: McpServer, db: Db) {
   })
 
   server.registerTool('add_program_slot', {
-    description: 'Add an exercise to a program day. To add or remove whole days, use save_program.',
+    description: 'Add an exercise to a program day. To add or remove whole days, use save_program.' + ' ' + CLIENT_RULE,
     inputSchema: z.object({
       day_id: z.string(), exercise_id: z.string(), sets: z.number().int().min(1).max(10),
       rep_low: z.number().int().min(1), rep_high: z.number().int().min(1).max(100), notes: z.string().default(''),
@@ -393,7 +440,9 @@ export function registerTools(server: McpServer, db: Db) {
     const stamp = await clock(db)
     const start = w.date ? new Date(`${w.date}T12:00:00Z`).getTime() : now - w.duration_minutes * 60000
     const sessionId = crypto.randomUUID()
-    fail((await db.from('swoll_workout_sessions').insert({ id: sessionId, name: w.name, location: w.location, started_at: start, ended_at: start + w.duration_minutes * 60000, updated_at: stamp })).error)
+    const who = await client(db)
+    const kcal = estimateKcal(w.duration_minutes, who.weightKg, w.location, who.age, who.heightCm, who.sex)
+    fail((await db.from('swoll_workout_sessions').insert({ id: sessionId, name: w.name, location: w.location, started_at: start, ended_at: start + w.duration_minutes * 60000, ...kcal, updated_at: stamp })).error)
     let total = 0
     for (const [pos, e] of w.exercises.entries()) {
       const seId = crypto.randomUUID()
@@ -473,7 +522,7 @@ export function registerTools(server: McpServer, db: Db) {
   })
 
   server.registerTool('swap_exercise', {
-    description: "Swap an exercise in a workout for another. Sets already logged stay under the original, and the new exercise gets the remaining sets. weight is the new target in the user's units.",
+    description: "Swap an exercise in a workout for another. Sets already logged stay under the original, and the new exercise gets the remaining sets. weight is the new target in the user's units." + ' ' + CLIENT_RULE,
     inputSchema: z.object({ session_exercise_id: z.string(), exercise_id: z.string(), weight: z.number().min(0).optional() }),
   }, async (p) => {
     const e = await liveRow(db, 'swoll_session_exercises', p.session_exercise_id, 'workout exercise')
@@ -570,7 +619,7 @@ export function registerTools(server: McpServer, db: Db) {
   })
 
   server.registerTool('add_workout_exercise', {
-    description: 'Add an exercise to the workout in progress or a finished one. Then log its sets with log_set.',
+    description: 'Add an exercise to the workout in progress or a finished one. Then log its sets with log_set.' + ' ' + CLIENT_RULE,
     inputSchema: z.object({
       session_id: z.string(), exercise_id: z.string(), sets: z.number().int().min(1).max(10),
       rep_low: z.number().int().min(1), rep_high: z.number().int().min(1).max(100),
@@ -592,7 +641,7 @@ export function registerTools(server: McpServer, db: Db) {
   })
 
   server.registerTool('edit_workout_exercise', {
-    description: "Change an exercise's target sets, rep range or target weight in the workout in progress or a finished one. Only include what changes.",
+    description: "Change an exercise's target sets, rep range or target weight in the workout in progress or a finished one. Only include what changes." + ' ' + CLIENT_RULE,
     inputSchema: z.object({
       session_exercise_id: z.string(), sets: z.number().int().min(0).max(10).optional(),
       rep_low: z.number().int().min(1).optional(), rep_high: z.number().int().min(1).max(100).optional(),
@@ -683,10 +732,13 @@ export function registerTools(server: McpServer, db: Db) {
     if (p.date !== undefined && !realDate(p.date)) throw new Error('date must be a real YYYY-MM-DD date')
     const end = p.date ? Math.min(Date.parse(`${p.date}T12:00:00Z`) + p.minutes * 60000, now) : now
     const label = ACTIVITY_LABELS[p.type]
+    const who = await client(db)
+    const location = prof?.current_location ?? 'GYM'
+    const kcal = estimateKcal(p.minutes, who.weightKg, location, who.age, who.heightCm, who.sex, p.type)
     fail((await db.from('swoll_workout_sessions').insert({
-      id: crypto.randomUUID(), name: label, location: prof?.current_location ?? 'GYM', activity: p.type,
-      started_at: end - p.minutes * 60000, ended_at: end, updated_at: stamp,
+      id: crypto.randomUUID(), name: label, location, activity: p.type,
+      started_at: end - p.minutes * 60000, ended_at: end, ...kcal, updated_at: stamp,
     })).error)
-    return text(`Logged ${label}, ${p.minutes} min. ${SYNC_NOTE} Calories and Health Connect are only filled in when it's logged in the app.`)
+    return text(`Logged ${label}, ${p.minutes} min, about ${Math.round(kcal.total_kcal)} kcal. ${SYNC_NOTE} It isn't written to Health Connect; log classes in the app for that.`)
   })
 }

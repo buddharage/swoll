@@ -343,6 +343,8 @@ class AppActions(private val c: AppContainer) {
         return buildJsonObject {
             put("total_weight_lifted", w(r.summary.totalVolumeKg)); put("working_sets", r.summary.workingSets)
             put("minutes", r.summary.durationMinutes)
+            r.session.totalKcal?.let { put("estimated_kcal_burned", it.roundToInt()) }
+            r.session.activeKcal?.let { put("estimated_active_kcal", it.roundToInt()) }
             putJsonArray("prs") { r.summary.prs.forEach { add("${it.exerciseName} ${it.kind.name.lowercase()} PR") } }
             put("saved_to_health_connect", r.savedToHealthConnect)
         }
@@ -444,6 +446,7 @@ class AppActions(private val c: AppContainer) {
                 item.session.activity?.let { put("class", it.label) }
                 item.session.endedAt?.let { put("minutes", ((it - item.session.startedAt) / 60_000).toInt()) }
                 put("working_sets", item.workingSets); put("total_weight_lifted", w(item.volumeKg))
+                item.session.totalKcal?.let { put("estimated_kcal_burned", it.roundToInt()) }
             })
         }
     }

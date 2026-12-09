@@ -34,12 +34,15 @@ import com.swoll.app.ui.common.SectionCard
 import com.swoll.app.ui.common.appViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 class WorkoutDetailViewModel(val c: AppContainer) : ViewModel() {
     val detail = MutableStateFlow<SessionDetail?>(null)
     val loaded = MutableStateFlow(false)
     val units = MutableStateFlow(Units.LB)
     val message = MutableStateFlow<String?>(null)
+    /** Profile stats the calorie estimate had to do without, e.g. ["height", "age"]. */
+    val missingStats = MutableStateFlow<List<String>>(emptyList())
     private var id: String? = null
 
     /** Reads only: reload() also syncs, and a sync pull would trigger this again. */
@@ -48,7 +51,9 @@ class WorkoutDetailViewModel(val c: AppContainer) : ViewModel() {
     /** Null [sessionId] means the workout just finished, or the latest one if the app restarted since. */
     fun load(sessionId: String?) = viewModelScope.launch {
         c.ready()
-        units.value = c.profile.get().units
+        val p = c.profile.get()
+        units.value = p.units
+        missingStats.value = missingForCalories(c.health.currentWeightKg(p.bodyWeightKg), p.heightCm, p.age, p.sex)
         val target = sessionId ?: c.lastFinish?.session?.id ?: c.workouts.latestFinishedId()
         id = target
         detail.value = target?.let { c.workouts.detail(it) }
@@ -101,6 +106,18 @@ fun WorkoutDetailScreen(sessionId: String?, onDone: () -> Unit, modifier: Modifi
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         val sum = detail.summary
+        s.totalKcal?.let { total ->
+            val missing by vm.missingStats.collectAsStateWithLifecycle()
+            SectionCard("Estimated calories burned") {
+                Text("~${total.roundToInt()} kcal", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
+                s.activeKcal?.let { Text("${it.roundToInt()} kcal from the workout itself, the rest is what your body burns at rest.", style = MaterialTheme.typography.bodySmall) }
+                Text(
+                    if (missing.isEmpty()) "Estimated from your weight, age, height and sex."
+                    else "Add your ${missing.joinToString(", ")} in Settings > About you for a closer estimate.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
         SectionCard("Totals") {
             if (s.activity != null) {
                 Text("Class · ${sum.durationMinutes} min")
@@ -108,7 +125,6 @@ fun WorkoutDetailScreen(sessionId: String?, onDone: () -> Unit, modifier: Modifi
                 Text("Total weight lifted: ${Loading.display(sum.totalVolumeKg, units)}")
                 Text("Working sets: ${sum.workingSets}  ·  ${sum.durationMinutes} min")
             }
-            s.totalKcal?.let { Text("About ${it.toInt()} kcal") }
             fresh?.let {
                 Text(if (it.savedToHealthConnect) "Saved to Health Connect." else "Not written to Health Connect (permission off).", style = MaterialTheme.typography.bodySmall)
             }
@@ -167,3 +183,10 @@ private fun SetsCard(detail: SessionDetail, units: Units, vm: WorkoutDetailViewM
         )
     }
 }
+
+/** What the calorie estimate falls back on: no weight means 75 kg; no height or age means no BMR; no sex means the midpoint. */
+internal fun missingForCalories(weightKg: Double?, heightCm: Double?, age: Int?, sex: com.swoll.app.domain.Sex?): List<String> =
+    listOfNotNull(
+        "weight".takeIf { weightKg == null }, "height".takeIf { heightCm == null },
+        "date of birth".takeIf { age == null }, "sex".takeIf { sex == null },
+    )

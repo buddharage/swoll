@@ -154,14 +154,16 @@ fun CoachChat(
 
 @Composable
 private fun Bubble(line: ChatLine) {
+    val colors = MaterialTheme.colorScheme
+    // Text colour is set from the same pair as the background; inheriting it gave white text on light bubbles.
+    val (bg, fg) = if (line.fromUser) colors.primary to colors.onPrimary else colors.surfaceVariant to colors.onSurfaceVariant
     Box(Modifier.fillMaxWidth(), contentAlignment = if (line.fromUser) Alignment.CenterEnd else Alignment.CenterStart) {
         Text(
             line.text,
+            color = fg,
             modifier = Modifier.widthIn(max = 320.dp)
-                .background(
-                    if (line.fromUser) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                    RoundedCornerShape(14.dp),
-                ).padding(12.dp),
+                .background(bg, RoundedCornerShape(14.dp))
+                .padding(12.dp),
         )
     }
 }

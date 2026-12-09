@@ -1,6 +1,8 @@
 package com.swoll.app.ui.today
 
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -146,8 +148,11 @@ fun TodayScreen(onOpenWorkout: () -> Unit, onOpenOnboarding: () -> Unit, modifie
 
     LaunchedEffect(Unit) { vm.refresh() }
 
-    LazyColumn(modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { Spacer(Modifier.height(8.dp)) }
+    LazyColumn(
+        modifier.padding(horizontal = 16.dp),
+        contentPadding = PaddingValues(top = 8.dp, bottom = 96.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
         item {
             val tabs = listOf(Location.GYM, Location.HOME)
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
@@ -193,7 +198,7 @@ fun TodayScreen(onOpenWorkout: () -> Unit, onOpenOnboarding: () -> Unit, modifie
                 )
             }
             items(plan.items, key = { it.slot?.id ?: it.exercise.id }) { item ->
-                AccentCard(patternColor(item.exercise.pattern)) {
+                AccentCard(patternColor(item.exercise.pattern), Modifier.animateItem()) {
                     Text(item.exercise.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     val target = if (Loading.isLoaded(item.exercise.loadType) && item.recommendation.weightKg > 0) {
                         "  @ ${Loading.display(item.recommendation.weightKg, s.units)}"
@@ -209,7 +214,6 @@ fun TodayScreen(onOpenWorkout: () -> Unit, onOpenOnboarding: () -> Unit, modifie
             OutlinedButton(onClick = { logClass = true }, modifier = Modifier.fillMaxWidth()) { Text("Log a class (yoga, cycling...)") }
             s.notice?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary, modifier = Modifier.padding(top = 6.dp)) }
         }
-        item { Spacer(Modifier.height(96.dp)) }
     }
 
     if (logClass) {
@@ -288,10 +292,14 @@ private fun ReadinessCheckInSheet(vm: TodayViewModel, onStarted: () -> Unit) {
         Text("Quick check-in", style = MaterialTheme.typography.titleLarge)
         ScaleRow("Energy", listOf("Drained", "Low", "OK", "Good", "Great"), energy) { energy = it; result = null }
         ScaleRow("Muscle soreness", listOf("None", "Mild", "Some", "Quite", "Very"), soreness) { soreness = it; result = null }
-        result?.let { r ->
-            SectionCard("Today's plan") {
-                Text("Lighter today: ${r.scale.label.replaceFirstChar { it.lowercase() }}.", fontWeight = FontWeight.SemiBold)
-                if (r.reasons.isNotEmpty()) Text("Because of ${r.reasons.joinToString()}.")
+        // Keeps the last result so the card still has text while it collapses.
+        val shown = remember { mutableStateOf<ReadinessResult?>(null) }.apply { if (result != null) value = result }.value
+        AnimatedVisibility(visible = result != null) {
+            shown?.let { r ->
+                SectionCard("Today's plan") {
+                    Text("Lighter today: ${r.scale.label.replaceFirstChar { it.lowercase() }}.", fontWeight = FontWeight.SemiBold)
+                    if (r.reasons.isNotEmpty()) Text("Because of ${r.reasons.joinToString()}.")
+                }
             }
         }
         Button(
@@ -326,7 +334,9 @@ private fun ScaleRow(label: String, options: List<String>, selected: Int, onSele
             SegmentedButton(
                 selected = selected == i + 1, onClick = { onSelect(i + 1) },
                 shape = SegmentedButtonDefaults.itemShape(i, options.size),
-            ) { Text(text, style = MaterialTheme.typography.labelSmall) }
+                // No check mark: five labels need the full width of each segment.
+                icon = {},
+            ) { Text(text, style = MaterialTheme.typography.labelSmall, maxLines = 1) }
         }
     }
 }

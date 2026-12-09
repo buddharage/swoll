@@ -3,18 +3,27 @@ package com.swoll.app.ui.workout
 import android.net.Uri
 import android.widget.MediaController
 import android.widget.VideoView
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.ui.graphics.graphicsLayer
+import com.swoll.app.ui.common.rollTransform
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
@@ -102,11 +111,17 @@ fun WorkoutScreen(onFinished: () -> Unit, onExit: () -> Unit, modifier: Modifier
     val loggedAnything = session.exercises.any { it.sets.isNotEmpty() } || session.session.warmupDone
     val allDone = session.exercises.all { it.complete }
     val active = session.current
+    val timer by RestTimer.state.collectAsStateWithLifecycle()
+    val progress by animateFloatAsState(if (totalSets == 0) 0f else doneSets / totalSets.toFloat(), label = "workoutProgress")
 
-    LazyColumn(modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyColumn(
+        modifier.padding(horizontal = 16.dp),
+        contentPadding = PaddingValues(top = 8.dp, bottom = 96.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
         item {
-            Card(Modifier.fillMaxWidth().padding(top = 8.dp), colors = CardDefaults.cardColors(containerColor = Color.Transparent)) {
-                Column(Modifier.fillMaxWidth().background(HeroBrush).padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.Transparent)) {
+                Column(Modifier.fillMaxWidth().background(HeroBrush).padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(session.session.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Color.White)
@@ -126,14 +141,15 @@ fun WorkoutScreen(onFinished: () -> Unit, onExit: () -> Unit, modifier: Modifier
                     if (session.session.readiness.name != "NORMAL") Text("Adjusted: ${session.session.readiness.label}", style = MaterialTheme.typography.labelMedium, color = Color.White)
                     Text("$doneSets of $totalSets sets", style = MaterialTheme.typography.labelLarge, color = Color.White)
                     LinearProgressIndicator(
-                        progress = { if (totalSets == 0) 0f else doneSets / totalSets.toFloat() },
+                        progress = { progress },
                         modifier = Modifier.fillMaxWidth().height(8.dp),
                         color = Color.White, trackColor = Color.White.copy(alpha = 0.3f),
                     )
                 }
             }
         }
-        item { RestTimerBanner() }
+        // Only added while a timer runs, so an idle timer doesn't leave a double gap.
+        if (timer != null) item(key = "rest") { RestTimerBanner(Modifier.animateItem()) }
         message?.let { item { Text(it, color = MaterialTheme.colorScheme.error) } }
         if (!session.session.warmupDone) item {
             val custom by vm.customWarmup.collectAsStateWithLifecycle()
@@ -151,9 +167,8 @@ fun WorkoutScreen(onFinished: () -> Unit, onExit: () -> Unit, modifier: Modifier
             }
         }
         items(session.exercises, key = { it.entry.id }) { e ->
-            ExerciseCard(e, units, isCurrent = active?.entry?.id == e.entry.id, vm)
+            ExerciseCard(e, units, isCurrent = active?.entry?.id == e.entry.id, vm, Modifier.animateItem())
         }
-        item { Spacer(Modifier.height(96.dp)) }
     }
 
     if (confirmFinish) {
@@ -194,29 +209,33 @@ private fun ElapsedText(startedAt: Long) {
 }
 
 @Composable
-fun RestTimerBanner() {
+fun RestTimerBanner(modifier: Modifier = Modifier) {
     val state by RestTimer.state.collectAsStateWithLifecycle()
     val s = state ?: return
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(s) { while (true) { now = System.currentTimeMillis(); delay(250) } }
     val remaining = s.remainingSeconds(now)
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer, contentColor = MaterialTheme.colorScheme.onTertiaryContainer)) {
-        Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(if (s.finished || remaining == 0) "Rest over" else "Rest", style = MaterialTheme.typography.labelLarge)
-                Text("%d:%02d".format(remaining / 60, remaining % 60), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
+    Card(modifier, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer, contentColor = MaterialTheme.colorScheme.onTertiaryContainer)) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(if (s.finished || remaining == 0) "Rest over" else "Rest", style = MaterialTheme.typography.labelLarge)
+                    AnimatedContent(remaining, transitionSpec = { rollTransform(targetState > initialState) }, label = "rest") { r ->
+                        Text("%d:%02d".format(r / 60, r % 60), style = MaterialTheme.typography.displaySmall)
+                    }
+                }
+                TextButton(onClick = RestTimer::stop) { Text("Skip") }
             }
-            OutlinedButton(onClick = { RestTimer.adjust(-15) }) { Text("-15s") }
-            Spacer(Modifier.width(6.dp))
-            OutlinedButton(onClick = { RestTimer.adjust(15) }) { Text("+15s") }
-            Spacer(Modifier.width(6.dp))
-            TextButton(onClick = RestTimer::stop) { Text("Skip") }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { RestTimer.adjust(-15) }, modifier = Modifier.weight(1f)) { Text("-15s") }
+                OutlinedButton(onClick = { RestTimer.adjust(15) }, modifier = Modifier.weight(1f)) { Text("+15s") }
+            }
         }
     }
 }
 
 @Composable
-private fun ExerciseCard(e: LiveExercise, units: Units, isCurrent: Boolean, vm: WorkoutViewModel) {
+private fun ExerciseCard(e: LiveExercise, units: Units, isCurrent: Boolean, vm: WorkoutViewModel, modifier: Modifier = Modifier) {
     var showCues by remember(e.entry.id) { mutableStateOf(false) }
     var showVideo by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<SetLogEntity?>(null) }
@@ -231,9 +250,24 @@ private fun ExerciseCard(e: LiveExercise, units: Units, isCurrent: Boolean, vm: 
         else -> scheme.surfaceContainerHigh to scheme.onSurface
     }
 
+    val containerColor by animateColorAsState(container, label = "cardContainer")
+    val contentColor by animateColorAsState(content, label = "cardContent")
+    val borderColor by animateColorAsState(if (isCurrent) scheme.primary else Color.Transparent, label = "cardBorder")
+    // A quick bounce each time a set lands on this card.
+    val pulse = remember { Animatable(1f) }
+    var seenSets by remember(e.entry.id) { mutableIntStateOf(e.sets.size) }
+    LaunchedEffect(e.sets.size) {
+        if (e.sets.size > seenSets) {
+            pulse.animateTo(1.03f, tween(90))
+            pulse.animateTo(1f, spring(dampingRatio = Spring.DampingRatioMediumBouncy))
+        }
+        seenSets = e.sets.size
+    }
+
     Card(
-        colors = CardDefaults.cardColors(containerColor = container, contentColor = content),
-        border = if (isCurrent) androidx.compose.foundation.BorderStroke(2.dp, scheme.primary) else null,
+        modifier.graphicsLayer { scaleX = pulse.value; scaleY = pulse.value },
+        colors = CardDefaults.cardColors(containerColor = containerColor, contentColor = contentColor),
+        border = androidx.compose.foundation.BorderStroke(2.dp, borderColor),
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -270,7 +304,7 @@ private fun ExerciseCard(e: LiveExercise, units: Units, isCurrent: Boolean, vm: 
                 FilterChip(selected = showCues, onClick = { showCues = !showCues }, label = { Text("Form cues") }, colors = chipColors())
                 if (e.exercise.videoUrl != null) FilterChip(selected = false, onClick = { showVideo = true }, label = { Text("Watch video") }, colors = chipColors())
             }
-            if (showCues) FormCues(e)
+            AnimatedVisibility(showCues) { FormCues(e) }
             if (e.warmups.isNotEmpty() && e.workingDone == 0 && loaded) {
                 Text(
                     "Warm-up ramp: " + e.warmups.joinToString("  →  ") { "${Loading.display(it.weightKg, units)} × ${it.reps}" },
@@ -280,12 +314,14 @@ private fun ExerciseCard(e: LiveExercise, units: Units, isCurrent: Boolean, vm: 
             e.sets.forEach { set ->
                 Text(
                     (if (set.isWarmup) "Warm-up: " else "Set ${set.setIndex + 1}: ") + setText(set, units, loaded) + (set.rpe?.let { "  ·  RPE $it" } ?: ""),
-                    modifier = Modifier.fillMaxWidth().clickable { editing = set }.padding(vertical = 4.dp),
+                    modifier = Modifier.fillMaxWidth().clickable { editing = set }.padding(vertical = 12.dp),
                 )
             }
-            if (!e.complete && isCurrent) {
-                HorizontalDivider()
-                SetLogger(e, units, vm)
+            AnimatedVisibility(!e.complete && isCurrent) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    HorizontalDivider()
+                    SetLogger(e, units, vm)
+                }
             }
         }
     }
@@ -394,6 +430,7 @@ private fun SetLogger(e: LiveExercise, units: Units, vm: WorkoutViewModel) {
     // Unrated until touched, so an untouched slider doesn't log a 7 nobody chose.
     var rpe by remember(e.entry.id, key) { mutableStateOf<Float?>(null) }
     val timed = e.exercise.loadType == LoadType.TIMED
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
 
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         FilterChip(selected = warmup, onClick = { warmup = !warmup }, label = { Text("Warm-up set") }, colors = chipColors())
@@ -412,7 +449,12 @@ private fun SetLogger(e: LiveExercise, units: Units, vm: WorkoutViewModel) {
     }
     if (!warmup) RpeSlider(rpe) { rpe = it }
     Button(
-        onClick = { vm.logSet(e, unitToKg(weight, units), reps, if (warmup) null else rpe?.roundToInt(), warmup) },
+        onClick = {
+            haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.Confirm)
+            vm.logSet(e, unitToKg(weight, units), reps, if (warmup) null else rpe?.roundToInt(), warmup)
+        },
+        // Stays on screen while the logger collapses after the last set; this stops an extra tap logging one more.
+        enabled = !e.complete,
         modifier = Modifier.fillMaxWidth().height(56.dp),
     ) { Text(if (warmup) "Log warm-up set" else "Log set ${e.workingDone + 1}") }
 }

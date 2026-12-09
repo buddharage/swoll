@@ -4,6 +4,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -130,6 +131,8 @@ fun WorkoutDetailScreen(sessionId: String?, onDone: () -> Unit, modifier: Modifi
             SetsCard(detail, units, vm)
         }
         Button(onClick = onDone, modifier = Modifier.fillMaxWidth()) { Text("Done") }
+        // Clears the Coach button.
+        androidx.compose.foundation.layout.Spacer(Modifier.height(96.dp))
     }
 }
 
@@ -147,7 +150,7 @@ private fun SetsCard(detail: SessionDetail, units: Units, vm: WorkoutDetailViewM
                 val load = if (loaded && set.weightKg > 0) "${Loading.display(set.weightKg, units)} x ${set.reps}" else "${set.reps}"
                 Text(
                     (if (set.isWarmup) "Warm-up: " else "Set ${set.setIndex + 1}: ") + load + (set.rpe?.let { "  ·  RPE $it" } ?: ""),
-                    modifier = Modifier.fillMaxWidth().clickable { editing = set to ex.exercise.loadType }.padding(vertical = 4.dp),
+                    modifier = Modifier.fillMaxWidth().clickable { editing = set to ex.exercise.loadType }.padding(vertical = 12.dp),
                 )
             }
         }

@@ -1,12 +1,9 @@
 package com.swoll.app.ui.settings
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -58,8 +55,7 @@ fun SyncScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
     }
     LaunchedEffect(Unit) { refresh() }
 
-    Column(modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Cloud sync", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+    com.swoll.app.ui.common.SubScreen("Cloud sync", onBack, modifier) {
         Text("Syncs your profile, program, workouts and daily recovery summary to swoll_* tables in your Supabase project. Your API key and Coach chats stay on this phone.")
         SectionCard("Project") {
             OutlinedTextField(url, { url = it }, label = { Text("Project URL (https://xxxx.supabase.co)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -94,7 +90,6 @@ fun SyncScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
             Button(onClick = { act("Syncing", { syncStatus = it }) { c.sync.syncNow().let { "Pushed ${it.pushed}, pulled ${it.pulled} rows." } } }, enabled = signedIn != null) { Text("Sync now") }
             syncStatus?.let { StatusText(it) }
         }
-        OutlinedButton(onClick = onBack) { Text("Back") }
     }
 }
 

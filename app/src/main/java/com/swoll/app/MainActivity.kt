@@ -1,6 +1,13 @@
 package com.swoll.app
 
 import android.os.Bundle
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.AnimatedContentTransitionScope.SlideDirection
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.ui.unit.IntOffset
+import androidx.navigation.NavBackStackEntry
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -152,7 +159,18 @@ fun SwollNav() {
         },
     ) { padding ->
         val m = Modifier.padding(padding)
-        NavHost(nav, startDestination = Routes.TODAY) {
+        // Tabs cross-fade; pushed screens slide in from the side they go back to.
+        val tabs = TABS.map { it.route }.toSet()
+        fun AnimatedContentTransitionScope<NavBackStackEntry>.betweenTabs() =
+            initialState.destination.route in tabs && targetState.destination.route in tabs
+        val slide = tween<IntOffset>(300)
+        NavHost(
+            nav, startDestination = Routes.TODAY,
+            enterTransition = { if (betweenTabs()) fadeIn(tween(200)) else slideIntoContainer(SlideDirection.Start, slide) + fadeIn() },
+            exitTransition = { if (betweenTabs()) fadeOut(tween(200)) else slideOutOfContainer(SlideDirection.Start, slide) { it / 4 } + fadeOut() },
+            popEnterTransition = { if (betweenTabs()) fadeIn(tween(200)) else slideIntoContainer(SlideDirection.End, slide) { it / 4 } + fadeIn() },
+            popExitTransition = { if (betweenTabs()) fadeOut(tween(200)) else slideOutOfContainer(SlideDirection.End, slide) + fadeOut() },
+        ) {
             composable(Routes.TODAY) {
                 TodayScreen(onOpenWorkout = { nav.navigate(Routes.WORKOUT) }, onOpenOnboarding = { nav.navigate(Routes.ONBOARDING) }, modifier = m)
             }

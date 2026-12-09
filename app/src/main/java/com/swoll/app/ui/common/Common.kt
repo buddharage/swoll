@@ -1,6 +1,14 @@
 package com.swoll.app.ui.common
 
 import android.graphics.BitmapFactory
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -71,10 +79,42 @@ fun AccentCard(accent: androidx.compose.ui.graphics.Color, modifier: Modifier = 
             androidx.compose.foundation.layout.Box(
                 Modifier.width(6.dp).fillMaxHeight().background(accent),
             )
-            Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) { content() }
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) { content() }
         }
     }
 }
+
+@Composable
+fun ScreenTitle(text: String) {
+    Text(text, style = MaterialTheme.typography.headlineMedium)
+}
+
+/** A pushed screen: a top bar with a back arrow over scrolling content. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+fun SubScreen(title: String, onBack: () -> Unit, modifier: Modifier = Modifier, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+    Column(modifier) {
+        androidx.compose.material3.TopAppBar(
+            title = { Text(title) },
+            navigationIcon = {
+                androidx.compose.material3.IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
+                }
+            },
+            // The Scaffold's padding already clears the status bar.
+            windowInsets = androidx.compose.foundation.layout.WindowInsets(0),
+        )
+        Column(
+            Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 96.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            content = content,
+        )
+    }
+}
+
+/** Odometer roll: a rising number comes up from below, a falling one drops in from above. */
+fun rollTransform(up: Boolean): androidx.compose.animation.ContentTransform =
+    (slideInVertically { if (up) it else -it } + fadeIn()) togetherWith (slideOutVertically { if (up) -it else it } + fadeOut())
 
 @Composable
 fun SectionCard(title: String? = null, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
@@ -100,7 +140,13 @@ fun Stepper(
         Row(verticalAlignment = Alignment.CenterVertically) {
             FilledTonalIconButton(onClick = onMinus, modifier = Modifier.size(48.dp)) { Icon(Icons.Default.Remove, "Decrease $label") }
             val tap = if (onEntered != null) Modifier.clickable(onClickLabel = "Type $label") { typing = true } else Modifier
-            Text(value, style = MaterialTheme.typography.headlineSmall, modifier = tap.padding(horizontal = 12.dp, vertical = 8.dp))
+            AnimatedContent(
+                value,
+                transitionSpec = { rollTransform((targetState.toDoubleOrNull() ?: 0.0) >= (initialState.toDoubleOrNull() ?: 0.0)) },
+                contentAlignment = Alignment.Center,
+                label = "stepper",
+                modifier = tap.padding(horizontal = 12.dp, vertical = 8.dp),
+            ) { Text(it, style = MaterialTheme.typography.headlineSmall) }
             FilledTonalIconButton(onClick = onPlus, modifier = Modifier.size(48.dp)) { Icon(Icons.Default.Add, "Increase $label") }
         }
     }

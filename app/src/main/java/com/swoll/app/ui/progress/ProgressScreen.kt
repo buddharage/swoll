@@ -1,6 +1,7 @@
 package com.swoll.app.ui.progress
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -203,7 +204,7 @@ fun ProgressScreen(onOpenWorkout: (String) -> Unit, modifier: Modifier = Modifie
     val unit = if (s.units == Units.LB) "lb" else "kg"
 
     Column(modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Progress", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        com.swoll.app.ui.common.ScreenTitle("Progress")
         BodyWeightCard(s, unit, vm, onGrant = { permissions.launch(s.requestable) })
         SectionCard("Recent workouts") {
             s.message?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary) }
@@ -352,8 +353,10 @@ private fun MuscleTile(v: MuscleVolume) {
         MuscleVolume.Status.OK -> Color(0xFF43A047)
         MuscleVolume.Status.OVER -> Color(0xFFE53935)
     }
+    val shape = RoundedCornerShape(8.dp)
+    // The outline keeps the status readable on the dark theme, where the tint alone is faint.
     Column(
-        Modifier.width(104.dp).background(color.copy(alpha = 0.25f), RoundedCornerShape(8.dp)).padding(8.dp),
+        Modifier.width(104.dp).background(color.copy(alpha = 0.25f), shape).border(1.dp, color, shape).padding(8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(v.muscle.label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)

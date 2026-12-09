@@ -111,7 +111,7 @@ fun SettingsScreen(onApiKey: () -> Unit, onOnboarding: () -> Unit, onSync: () ->
     LaunchedEffect(Unit) { vm.refresh() }
 
     Column(modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Settings", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        com.swoll.app.ui.common.ScreenTitle("Settings")
         SectionCard("AI Coach") {
             Text(if (hasKey) "API key saved. Coach uses $COACH_MODEL." else "Add your Anthropic API key to enable Coach.")
             Button(onClick = onApiKey) { Text(if (hasKey) "Change or test key" else "Add API key") }
@@ -160,8 +160,7 @@ fun ApiKeyScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
     var status by remember { mutableStateOf<String?>(null) }
     var testing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    Column(modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Anthropic API key", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+    com.swoll.app.ui.common.SubScreen("Anthropic API key", onBack, modifier) {
         Text("Create a key in the Claude Console (console.anthropic.com > API keys). It's encrypted with a key held in this phone's secure hardware and never synced.")
         OutlinedTextField(
             value = key, onValueChange = { key = it }, label = { Text(if (vm.c.apiKeys.hasKey) "Replace key" else "sk-ant-...") },
@@ -183,7 +182,6 @@ fun ApiKeyScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
         ) { Text(if (key.isNotBlank()) "Save and test connection" else "Test connection") }
         status?.let { Text(it) }
         if (vm.c.apiKeys.hasKey) OutlinedButton(onClick = { vm.c.apiKeys.clear(); vm.refresh(); status = "Key removed." }) { Text("Remove key") }
-        OutlinedButton(onClick = onBack) { Text("Back") }
     }
 }
 
@@ -194,8 +192,7 @@ fun CreditsScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
         value = app.container.workouts.library().values.filter { it.videoUrl != null }
             .map { "${it.name}: ${it.videoAuthor}" }.sorted()
     }.value
-    Column(modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Credits", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+    com.swoll.app.ui.common.SubScreen("Credits", onBack, modifier) {
         SectionCard("Exercise instructions and photos") {
             Text("free-exercise-db by yuhonas (github.com/yuhonas/free-exercise-db), released into the public domain under the Unlicense.")
         }
@@ -205,7 +202,6 @@ fun CreditsScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
         }
         SectionCard("Charts") { Text("Vico by Patryk Goworowski and Patrick Michalik, Apache 2.0.") }
         SectionCard("App icon") { Text("Flexed biceps from Noto Emoji by Google (github.com/googlefonts/noto-emoji), Apache 2.0.") }
-        OutlinedButton(onClick = onBack) { Text("Back") }
     }
 }
 

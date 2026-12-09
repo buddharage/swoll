@@ -8,6 +8,13 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.material3.Typography
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.DeviceFontFamilyName
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 
 // A fixed brand palette (orange, teal, violet) instead of wallpaper colours, which came out grey and
 // low-contrast on neutral wallpapers. Every role the app draws is set; ThemeContrastTest checks the pairs.
@@ -63,7 +70,28 @@ val HeroStart = Color(0xFFC2410C)
 val HeroEnd = Color(0xFF6D28D9)
 val HeroBrush = Brush.linearGradient(listOf(HeroStart, HeroEnd))
 
+// The phone's own condensed face, so headings and big numbers get a sporty look without bundling a font.
+private val Condensed = FontFamily(
+    Font(DeviceFontFamilyName("sans-serif-condensed"), FontWeight.Bold),
+    Font(DeviceFontFamilyName("sans-serif-condensed"), FontWeight.ExtraBold),
+    Font(DeviceFontFamilyName("sans-serif-condensed"), FontWeight.SemiBold),
+)
+
+private fun TextStyle.heading(weight: FontWeight) = copy(fontFamily = Condensed, fontWeight = weight, letterSpacing = 0.sp)
+
+val SwollTypography: Typography = Typography().run {
+    copy(
+        displayLarge = displayLarge.heading(FontWeight.ExtraBold),
+        displayMedium = displayMedium.heading(FontWeight.ExtraBold),
+        displaySmall = displaySmall.heading(FontWeight.ExtraBold),
+        headlineLarge = headlineLarge.heading(FontWeight.Bold),
+        headlineMedium = headlineMedium.heading(FontWeight.Bold),
+        headlineSmall = headlineSmall.heading(FontWeight.Bold),
+        titleLarge = titleLarge.heading(FontWeight.Bold),
+    )
+}
+
 @Composable
 fun SwollTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) SwollDark else SwollLight, content = content)
+    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) SwollDark else SwollLight, typography = SwollTypography, content = content)
 }

@@ -68,6 +68,13 @@ class SettingsViewModel(val c: AppContainer) : ViewModel() {
         hasKey.value = c.apiKeys.hasKey
     }
 
+    /** Revokes and re-requests every permission, for when Health Connect access looks stuck. */
+    fun resetHealth(request: (Set<String>) -> Unit) = viewModelScope.launch {
+        runCatching { c.healthManager.revokeAll() }
+        refresh().join()
+        request(requestable.value)
+    }
+
     fun setUnits(u: Units) = viewModelScope.launch { c.profile.setUnits(u) }
 
     /** Latest Health Connect weigh-in: the source of truth for current weight when it exists. */
@@ -131,6 +138,14 @@ fun SettingsScreen(onApiKey: () -> Unit, onOnboarding: () -> Unit, onSync: () ->
             } else {
                 Text(if (connected) "Connected: reading recovery data and saving workouts." else "Not connected.")
                 OutlinedButton(onClick = { permissions.launch(vm.requestable.value) }) { Text(if (connected) "Review permissions" else "Connect") }
+                val context = androidx.compose.ui.platform.LocalContext.current
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (connected) TextButton(onClick = { vm.resetHealth { permissions.launch(it) } }) { Text("Reset connection") }
+                    TextButton(onClick = {
+                        runCatching { context.startActivity(androidx.health.connect.client.HealthConnectClient.getHealthConnectManageDataIntent(context)) }
+                    }) { Text("Open Health Connect") }
+                }
+                if (connected) Text("Reset drops Swoll's access and asks for it again. It can't pull in data another app hasn't shared with Health Connect.", style = MaterialTheme.typography.bodySmall)
             }
         }
         Location.entries.filter { it != Location.BODYWEIGHT }.forEach { loc ->

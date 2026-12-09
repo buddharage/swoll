@@ -64,6 +64,9 @@ class HealthConnectManager(private val clientProvider: () -> HealthConnectClient
 
     val available: Boolean get() = client != null
 
+    /** Drops every Health Connect permission Swoll holds; the caller asks for them again. */
+    suspend fun revokeAll() { client?.permissionController?.revokeAllPermissions() }
+
     suspend fun grantedPermissions(): Set<String> = client?.permissionController?.getGrantedPermissions() ?: emptySet()
 
     /** True when at least one recovery read is granted; reads handle the rest being denied. */

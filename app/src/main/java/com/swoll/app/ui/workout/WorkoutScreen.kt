@@ -112,11 +112,13 @@ fun WorkoutScreen(onFinished: () -> Unit, onExit: () -> Unit, onOpenCoach: () ->
     val allDone = session.exercises.all { it.complete }
     val active = session.current
     val timer by RestTimer.state.collectAsStateWithLifecycle()
+    // Covers a timer already running when the last exercise is skipped, including its lock-screen notification.
+    LaunchedEffect(allDone) { if (allDone) RestTimer.stop() }
     val progress by animateFloatAsState(if (totalSets == 0) 0f else doneSets / totalSets.toFloat(), label = "workoutProgress")
 
     // The rest timer sits above the list, not in it, so it stays on screen however far the user scrolls.
     Column(modifier.padding(horizontal = 16.dp)) {
-        if (timer != null) RestTimerBanner(Modifier.padding(top = 8.dp))
+        if (timer != null && !allDone) RestTimerBanner(Modifier.padding(top = 8.dp))
         LazyColumn(
             Modifier.weight(1f),
             contentPadding = PaddingValues(top = 8.dp, bottom = 96.dp),
@@ -155,6 +157,12 @@ fun WorkoutScreen(onFinished: () -> Unit, onExit: () -> Unit, onOpenCoach: () ->
                 }
             }
             message?.let { item { Text(it, color = MaterialTheme.colorScheme.error) } }
+            if (allDone) item {
+                SectionCard("All exercises done") {
+                    Text("Nice work. Finish to save this workout.")
+                    Button(onClick = { confirmFinish = true }, modifier = Modifier.fillMaxWidth()) { Text("Finish workout") }
+                }
+            }
             if (!session.session.warmupDone) item {
                 val custom by vm.customWarmup.collectAsStateWithLifecycle()
                 val health by vm.healthNotes.collectAsStateWithLifecycle()

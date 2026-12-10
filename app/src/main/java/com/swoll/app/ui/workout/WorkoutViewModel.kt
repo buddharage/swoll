@@ -66,7 +66,8 @@ class WorkoutViewModel(private val c: AppContainer) : ViewModel() {
     fun logSet(e: LiveExercise, weightKg: Double, reps: Int, rpe: Int?, isWarmup: Boolean) = viewModelScope.launch {
         runCatching { c.workouts.logSet(e.entry.id, weightKg, reps, rpe, isWarmup) }
             .onSuccess {
-                if (SetPrefill.startsRestTimer(isWarmup)) RestTimer.start(c.context, e.exercise.name, e.restSeconds)
+                val workoutDone = c.workouts.live()?.exercises?.all { it.complete } == true
+                if (SetPrefill.startsRestTimer(isWarmup, workoutDone)) RestTimer.start(c.context, e.exercise.name, e.restSeconds)
                 // Pushed straight away so Claude or Gemini, through the MCP server, sees the set between sets.
                 c.sync.syncIfSignedIn()
             }

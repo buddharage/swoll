@@ -187,6 +187,7 @@ class SetPrefillTest {
     @Test fun completingWorkingSetStartsTimer() {
         assertTrue(SetPrefill.startsRestTimer(isWarmup = false))
         assertFalse(SetPrefill.startsRestTimer(isWarmup = true))
+        assertFalse(SetPrefill.startsRestTimer(isWarmup = false, workoutDone = true))
     }
 }
 

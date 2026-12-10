@@ -40,6 +40,6 @@ object SetPrefill {
         return Prefill(weight, reps, isWarmup = false)
     }
 
-    /** The rest timer starts after working sets only; warm-ups flow straight into the next set. */
-    fun startsRestTimer(isWarmup: Boolean): Boolean = !isWarmup
+    /** The rest timer starts after working sets only; warm-ups flow straight into the next set, and the last set has nothing to rest for. */
+    fun startsRestTimer(isWarmup: Boolean, workoutDone: Boolean = false): Boolean = !isWarmup && !workoutDone
 }

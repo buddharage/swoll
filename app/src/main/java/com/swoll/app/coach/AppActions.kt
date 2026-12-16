@@ -227,7 +227,7 @@ class AppActions(private val c: AppContainer) {
         val live = c.workouts.live() ?: return JsonPrimitive("No workout in progress")
         return buildJsonObject {
             put("session_id", live.session.id); put("name", live.session.name); put("location", live.session.location.name)
-            put("minutes_elapsed", ((System.currentTimeMillis() - live.session.startedAt) / 60_000).toInt())
+            put("minutes_elapsed", ((System.currentTimeMillis() - live.session.startedAt) / 60_000).toInt().coerceAtMost(com.swoll.app.data.repo.MAX_WORKOUT_MINUTES))
             put("readiness", live.session.readiness.name)
             putJsonArray("exercises") {
                 live.exercises.forEach { e ->
@@ -237,6 +237,7 @@ class AppActions(private val c: AppContainer) {
                         e.entry.targetWeightKg?.takeIf { Loading.isLoaded(e.exercise.loadType) }?.let { put("target_weight", w(it)) }
                         put("rest_seconds", e.restSeconds)
                         putJsonArray("set_reps") { e.setReps.forEach { add(it) } }
+                        if (e.warmups.isNotEmpty()) put("warmup_sets", warmupJson(e.warmups))
                         putJsonArray("logged") {
                             e.sets.forEach { s -> add(buildJsonObject { put("set_id", s.id); put("text", "${if (s.isWarmup) "warm-up " else ""}${w(s.weightKg)} x ${s.reps}") }) }
                         }
@@ -389,12 +390,16 @@ class AppActions(private val c: AppContainer) {
 
     suspend fun logSet(sessionExerciseId: String, weight: Double, reps: Int, rpe: Int?, warmup: Boolean): JsonElement {
         val s = c.workouts.logSet(sessionExerciseId, unitToKg(weight, units()), reps, rpe, warmup)
-        return JsonPrimitive("Logged ${if (warmup) "warm-up" else "set ${s.setIndex + 1}"}: ${w(s.weightKg)} x ${s.reps}.")
+        val done = c.workouts.live()?.takeIf { it.session.id == s.sessionId }?.readyToFinish == true
+        return JsonPrimitive("Logged ${if (warmup) "warm-up" else "set ${s.setIndex + 1}"}: ${w(s.weightKg)} x ${s.reps}." +
+            if (done) " That was the last set, so the app is finishing and saving the workout; don't call finish_workout." else "")
     }
 
-    suspend fun editSet(setId: String, weight: Double?, reps: Int?, rpe: Int?): JsonElement {
-        val s = c.workouts.editSet(setId, weight?.let { unitToKg(it, units()) }, reps, rpe)
-        return JsonPrimitive("Set updated: ${w(s.weightKg)} x ${s.reps}.")
+    /** [rpe] 0 clears the rating; [warmup] moves the set between warm-up and working. */
+    suspend fun editSet(setId: String, weight: Double?, reps: Int?, rpe: Int?, warmup: Boolean? = null): JsonElement {
+        require(rpe == null || rpe in 0..10) { "rpe is 1 to 10, or 0 to clear it" }
+        val s = c.workouts.editSet(setId, weight?.let { unitToKg(it, units()) }, reps, rpe?.takeIf { it > 0 }, warmup, clearRpe = rpe == 0)
+        return JsonPrimitive("Set updated: ${if (s.isWarmup) "warm-up " else ""}${w(s.weightKg)} x ${s.reps}" + (s.rpe?.let { " @RPE $it" } ?: "") + ".")
     }
 
     suspend fun swapExercise(sessionExerciseId: String, exerciseId: String): JsonElement {
@@ -444,6 +449,7 @@ class AppActions(private val c: AppContainer) {
                         put("session_exercise_id", e.id); put("exercise_id", e.exerciseId); put("name", lib[e.exerciseId]?.name ?: e.exerciseId)
                         put("target_sets", e.targetSets); put("reps", "${e.repLow}-${e.repHigh}")
                         e.targetWeightKg?.let { put("target_weight", w(it)) }
+                        e.warmupSets?.takeIf { it.isNotEmpty() }?.let { put("warmup_sets", warmupJson(it)) }
                         putJsonArray("sets") {
                             sets.filter { it.sessionExerciseId == e.id }.forEach { st ->
                                 add(buildJsonObject {
@@ -479,15 +485,27 @@ class AppActions(private val c: AppContainer) {
         return JsonPrimitive("Saved \"${e.name}\" on ${workoutDate(e.startedAt)}" + (e.endedAt?.let { ", ${((it - e.startedAt) / 60_000).toInt()} min" } ?: "") + ".$hc")
     }
 
-    suspend fun addWorkoutExercise(sessionId: String, exerciseId: String, sets: Int, repLow: Int, repHigh: Int, weight: Double?): JsonElement {
-        val e = c.workouts.addSessionExercise(sessionId, exerciseId, sets, repLow, repHigh, weight?.let { unitToKg(it, units()) })
+    suspend fun addWorkoutExercise(sessionId: String, exerciseId: String, sets: Int, repLow: Int, repHigh: Int, weight: Double?, warmups: List<WarmupInput>? = null): JsonElement {
+        val e = c.workouts.addSessionExercise(sessionId, exerciseId, sets, repLow, repHigh, weight?.let { unitToKg(it, units()) }, warmupSets(warmups))
         return JsonPrimitive("Added ${exercise(e.exerciseId).name} (session_exercise_id ${e.id}). Log its sets with log_set.")
     }
 
-    suspend fun editWorkoutExercise(sessionExerciseId: String, sets: Int?, repLow: Int?, repHigh: Int?, weight: Double?): JsonElement {
-        val e = c.workouts.editSessionExercise(sessionExerciseId, sets, repLow, repHigh, weight?.let { unitToKg(it, units()) })
+    suspend fun editWorkoutExercise(
+        sessionExerciseId: String, sets: Int?, repLow: Int?, repHigh: Int?, weight: Double?, warmups: List<WarmupInput>? = null, position: Int? = null,
+    ): JsonElement {
+        val e = c.workouts.editSessionExercise(sessionExerciseId, sets, repLow, repHigh, weight?.let { unitToKg(it, units()) }, warmupSets(warmups), position)
+        val u = units()
+        val unit = u.name.lowercase()
+        val warm = e.warmupSets.orEmpty().takeIf { it.isNotEmpty() }?.let { ws -> " Warm-ups: " + ws.joinToString { "${r1(kgToUnit(it.weightKg, u))} $unit x ${it.reps}" } + "." } ?: " No warm-up sets."
         return JsonPrimitive("${exercise(e.exerciseId).name} now ${e.targetSets} x ${e.repLow}-${e.repHigh}" +
-            (e.targetWeightKg?.let { " at ${w(it)} ${units().name.lowercase()}" } ?: "") + ".")
+            (e.targetWeightKg?.let { " at ${w(it)} $unit" } ?: "") + (position?.let { ", exercise ${it + 1}" } ?: "") + "." + warm)
+    }
+
+    private suspend fun warmupSets(input: List<WarmupInput>?): List<com.swoll.app.domain.WarmupSet>? =
+        input?.let { list -> val u = units(); list.map { com.swoll.app.domain.WarmupSet(unitToKg(it.weight, u), it.reps) } }
+
+    private suspend fun warmupJson(sets: List<com.swoll.app.domain.WarmupSet>) = buildJsonArray {
+        sets.forEach { add(buildJsonObject { put("weight", w(it.weightKg)); put("reps", it.reps) }) }
     }
 
     suspend fun removeWorkoutExercise(sessionExerciseId: String): JsonElement {
@@ -586,6 +604,9 @@ class AppActions(private val c: AppContainer) {
 
     private suspend fun exercise(id: String) = requireNotNull(c.workouts.library()[id]) { "Unknown exercise_id \"$id\". Use search_exercises to find valid ids." }
 }
+
+/** A warm-up set from Coach, weight in the user's units. */
+data class WarmupInput(val weight: Double, val reps: Int)
 
 data class ProfileUpdate(
     val name: String? = null,

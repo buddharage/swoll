@@ -38,4 +38,9 @@ class RetimeTest {
         assertEquals(start to start + 25 * minute, newTiming(start, end, null, 25))
         assertTrue(runCatching { newTiming(start, end, null, 0) }.isFailure)
     }
+
+    @Test fun aWorkoutLeftRunningIsSavedAsNinetyMinutes() {
+        assertEquals(start + 40 * minute, cappedEnd(start, start + 40 * minute))
+        assertEquals(start + 90 * minute, cappedEnd(start, start + 300 * minute))
+    }
 }

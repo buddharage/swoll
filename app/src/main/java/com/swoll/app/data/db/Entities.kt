@@ -172,6 +172,8 @@ data class SessionExerciseEntity(
     val repLow: Int,
     val repHigh: Int,
     val targetWeightKg: Double?,
+    /** Null or empty means no warm-up sets: only Coach adds them. */
+    val warmupSets: List<com.swoll.app.domain.WarmupSet>? = null,
     val updatedAt: Long = System.currentTimeMillis(),
     val deletedAt: Long? = null,
 )

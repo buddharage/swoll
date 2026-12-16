@@ -28,6 +28,7 @@ private class MemoryDao : SyncDao {
     val sets = mutableMapOf<String, SetLogEntity>()
     val profile = mutableMapOf<String, UserProfileEntity>()
     val programs = mutableMapOf<String, ProgramEntity>()
+    val sessionExercises = mutableMapOf<String, SessionExerciseEntity>()
     override suspend fun activePrograms() = programs.values.filter { it.isActive && it.deletedAt == null }
     override suspend fun profile(since: Long) = profile.values.filter { it.updatedAt > since }
     override suspend fun locationEquipment(since: Long) = emptyList<LocationEquipmentEntity>()
@@ -35,7 +36,7 @@ private class MemoryDao : SyncDao {
     override suspend fun programDays(since: Long) = emptyList<ProgramDayEntity>()
     override suspend fun programSlots(since: Long) = emptyList<ProgramSlotEntity>()
     override suspend fun sessions(since: Long) = emptyList<WorkoutSessionEntity>()
-    override suspend fun sessionExercises(since: Long) = emptyList<SessionExerciseEntity>()
+    override suspend fun sessionExercises(since: Long) = sessionExercises.values.filter { it.updatedAt > since }
     override suspend fun setLogs(since: Long) = sets.values.filter { it.updatedAt > since }
     override suspend fun checkIns(since: Long) = emptyList<ReadinessCheckInEntity>()
     override suspend fun recovery(since: Long) = emptyList<DailyRecoveryEntity>()
@@ -46,7 +47,7 @@ private class MemoryDao : SyncDao {
     override suspend fun upsertProgramDays(rows: List<ProgramDayEntity>) {}
     override suspend fun upsertProgramSlots(rows: List<ProgramSlotEntity>) {}
     override suspend fun upsertSessions(rows: List<WorkoutSessionEntity>) {}
-    override suspend fun upsertSessionExercises(rows: List<SessionExerciseEntity>) {}
+    override suspend fun upsertSessionExercises(rows: List<SessionExerciseEntity>) { rows.forEach { sessionExercises[it.id] = it } }
     override suspend fun upsertSetLogs(rows: List<SetLogEntity>) { rows.forEach { sets[it.id] = it } }
     override suspend fun upsertCheckIns(rows: List<ReadinessCheckInEntity>) {}
     override suspend fun upsertRecovery(rows: List<DailyRecoveryEntity>) {}
@@ -57,7 +58,7 @@ private class MemoryDao : SyncDao {
     override suspend fun programDayStamp(id: String): Long? = null
     override suspend fun programSlotStamp(id: String): Long? = null
     override suspend fun sessionStamp(id: String): Long? = null
-    override suspend fun sessionExerciseStamp(id: String): Long? = null
+    override suspend fun sessionExerciseStamp(id: String) = sessionExercises[id]?.updatedAt
     override suspend fun setLogStamp(id: String) = sets[id]?.updatedAt
     override suspend fun checkInStamp(id: String): Long? = null
     override suspend fun recoveryStamp(id: String): Long? = null
@@ -151,6 +152,23 @@ class SyncRepositoryTest {
         SyncRepository(fresh, remote).sync(0, 0)
         assertEquals(drills, fresh.profile.getValue("profile").gymWarmup)
         assertEquals(null, fresh.profile.getValue("profile").homeWarmup)
+    }
+
+    @Test fun coachWarmupSetsRoundTripAsAJsonbColumn() = runTest {
+        val warmups = listOf(com.swoll.app.domain.WarmupSet(20.0, 10), com.swoll.app.domain.WarmupSet(40.0, 5))
+        fun entry(id: String, w: List<com.swoll.app.domain.WarmupSet>?) =
+            SessionExerciseEntity(id = id, sessionId = "s1", position = 0, slotId = null, exerciseId = "barbell_back_squat", targetSets = 3, repLow = 5, repHigh = 8, targetWeightKg = 60.0, warmupSets = w, updatedAt = 100)
+        val dao = MemoryDao().apply { sessionExercises["a"] = entry("a", warmups); sessionExercises["b"] = entry("b", null) }
+        val remote = MemoryRemote()
+        SyncRepository(dao, remote).sync(0, 0)
+        val rows = remote.tables.getValue("swoll_session_exercises")
+        assertEquals(5, (rows.getValue("a").getValue("warmup_sets").jsonArray[1].jsonObject["reps"] as JsonPrimitive).content.toInt())
+        assertEquals(kotlinx.serialization.json.JsonNull, rows.getValue("b")["warmup_sets"])
+
+        val fresh = MemoryDao()
+        SyncRepository(fresh, remote).sync(0, 0)
+        assertEquals(warmups, fresh.sessionExercises.getValue("a").warmupSets)
+        assertEquals(null, fresh.sessionExercises.getValue("b").warmupSets)
     }
 
     private suspend fun remoteEdit(remote: MemoryRemote, id: String, reps: Int, stamp: Long) {

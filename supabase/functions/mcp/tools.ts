@@ -145,6 +145,13 @@ async function liveRow(db: Db, table: string, id: string, what: string) {
 const day = (ms: number) => new Date(ms).toISOString().slice(0, 10)
 /** True for a calendar date that exists: Date.parse rolls 2026-02-30 over to March. */
 const realDate = (d: string) => { const t = Date.parse(`${d}T00:00:00Z`); return !isNaN(t) && day(t) === d }
+/** Stored as the app serializes WarmupSet: weightKg and reps. */
+const warmupSetsSchema = z.array(z.object({
+  weight: z.number().min(0).max(2000).describe("Weight in the user's units; 0 for bodyweight"),
+  reps: z.number().int().min(1).max(50),
+})).max(6).describe('Warm-up sets before the working sets, lightest first. The app plans none on its own; [] removes them.')
+const toWarmupRows = (sets: { weight: number, reps: number }[], u: string) =>
+  sets.length ? sets.map((w) => ({ weightKg: toKg(w.weight, u), reps: w.reps })) : null
 const setText = (s: Db, u: string) => `${toUser(s.weight_kg, u)} x ${s.reps}${s.rpe ? ` @RPE${s.rpe}` : ''}`
 
 /** One workout with the ids every edit needs, in the user's units. */
@@ -167,6 +174,7 @@ async function workoutDetail(db: Db, session_id: string) {
       session_exercise_id: e.id, exercise_id: e.exercise_id, name: lib.get(e.exercise_id)?.name ?? e.exercise_id,
       target_sets: e.target_sets, reps: `${e.rep_low}-${e.rep_high}`,
       ...(e.target_weight_kg == null ? {} : { target_weight: toUser(e.target_weight_kg, u) }),
+      ...(e.warmup_sets?.length ? { warmup_sets: e.warmup_sets.map((w: Db) => ({ weight: toUser(w.weightKg, u), reps: w.reps })) } : {}),
       sets: (sets ?? []).filter((x: Db) => x.session_exercise_id === e.id).map((x: Db) => ({
         set_id: x.id, weight: toUser(x.weight_kg, u), reps: x.reps, ...(x.rpe == null ? {} : { rpe: x.rpe }), ...(x.is_warmup ? { warmup: true } : {}),
       })),
@@ -600,7 +608,8 @@ export function registerTools(server: McpServer, db: Db) {
     const target = p.weight === undefined ? null : toKg(p.weight, await units(db))
     const now = await clock(db)
     if (!done?.length) {
-      await updated(db.from('swoll_session_exercises').update({ exercise_id: replacement.id, ...range, target_weight_kg: target, updated_at: now }).eq('id', e.id).select('id'), `workout exercise ${e.id}`)
+      // Warm-ups were planned for the old lift's weight, so they don't carry over.
+      await updated(db.from('swoll_session_exercises').update({ exercise_id: replacement.id, ...range, target_weight_kg: target, warmup_sets: null, updated_at: now }).eq('id', e.id).select('id'), `workout exercise ${e.id}`)
     } else {
       const { data: later, error: e2 } = await db.from('swoll_session_exercises').select('id, position').eq('session_id', e.session_id).gt('position', e.position).is('deleted_at', null)
       fail(e2)
@@ -688,6 +697,7 @@ export function registerTools(server: McpServer, db: Db) {
       session_id: z.string(), exercise_id: z.string(), sets: z.number().int().min(1).max(10),
       rep_low: z.number().int().min(1), rep_high: z.number().int().min(1).max(100),
       weight: z.number().min(0).describe("Target weight in the user's units").optional(),
+      warmup_sets: warmupSetsSchema.optional(),
     }),
   }, async (p) => {
     if (p.rep_low > p.rep_high) throw new Error('rep_low is above rep_high')
@@ -699,17 +709,20 @@ export function registerTools(server: McpServer, db: Db) {
     fail((await db.from('swoll_session_exercises').insert({
       id, session_id: s.id, position: Math.max(-1, ...(entries ?? []).map((e: Db) => e.position)) + 1, exercise_id: p.exercise_id,
       target_sets: p.sets, rep_low: p.rep_low, rep_high: p.rep_high,
-      target_weight_kg: p.weight === undefined ? null : toKg(p.weight, await units(db)), updated_at: await clock(db),
+      target_weight_kg: p.weight === undefined ? null : toKg(p.weight, await units(db)),
+      warmup_sets: p.warmup_sets === undefined ? null : toWarmupRows(p.warmup_sets, await units(db)), updated_at: await clock(db),
     })).error)
     return text(`Added ${lib.get(p.exercise_id).name} (session_exercise_id ${id}). ${SYNC_NOTE}`)
   })
 
   server.registerTool('edit_workout_exercise', {
-    description: "Change an exercise's target sets, rep range or target weight in the workout in progress or a finished one. Only include what changes." + ' ' + CLIENT_RULE,
+    description: "Change an exercise in the workout in progress or a finished one: target sets, rep range, target weight, warm-up sets, or its place in the order. Only include what changes." + ' ' + CLIENT_RULE,
     inputSchema: z.object({
       session_exercise_id: z.string(), sets: z.number().int().min(0).max(10).optional(),
       rep_low: z.number().int().min(1).optional(), rep_high: z.number().int().min(1).max(100).optional(),
       weight: z.number().min(0).describe("Target weight in the user's units").optional(),
+      warmup_sets: warmupSetsSchema.optional(),
+      position: z.number().int().min(0).describe("0-based place in the workout's order; the others shift to make room").optional(),
     }),
   }, async (p) => {
     const e = await liveRow(db, 'swoll_session_exercises', p.session_exercise_id, 'workout exercise')
@@ -719,6 +732,18 @@ export function registerTools(server: McpServer, db: Db) {
     if (p.rep_low !== undefined) patch.rep_low = p.rep_low
     if (p.rep_high !== undefined) patch.rep_high = p.rep_high
     if (p.weight !== undefined) patch.target_weight_kg = toKg(p.weight, await units(db))
+    if (p.warmup_sets !== undefined) patch.warmup_sets = toWarmupRows(p.warmup_sets, await units(db))
+    if (p.position !== undefined) {
+      const { data: rows, error } = await db.from('swoll_session_exercises').select('id, position').eq('session_id', e.session_id).is('deleted_at', null).order('position')
+      fail(error)
+      const others = (rows ?? []).filter((x: Db) => x.id !== e.id)
+      if (p.position > others.length) throw new Error(`position must be 0 to ${others.length}`)
+      others.splice(p.position, 0, { id: e.id })
+      patch.position = p.position
+      for (const [i, x] of others.entries()) {
+        if (x.id !== e.id && x.position !== i) fail((await db.from('swoll_session_exercises').update({ position: i, updated_at: patch.updated_at }).eq('id', x.id)).error)
+      }
+    }
     await updated(db.from('swoll_session_exercises').update(patch).eq('id', e.id).select('id'), `workout exercise ${e.id}`)
     return text(`Exercise updated. ${SYNC_NOTE}`)
   })

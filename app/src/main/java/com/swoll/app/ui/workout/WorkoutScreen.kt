@@ -62,6 +62,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.swoll.app.data.db.SetLogEntity
 import com.swoll.app.data.repo.LiveExercise
+import com.swoll.app.data.repo.MAX_WORKOUT_MINUTES
 import com.swoll.app.domain.LoadType
 import com.swoll.app.domain.Loading
 import com.swoll.app.domain.Units
@@ -74,7 +75,6 @@ import com.swoll.app.ui.common.SectionCard
 import com.swoll.app.ui.common.Stepper
 import com.swoll.app.ui.common.appViewModel
 import com.swoll.app.ui.theme.HeroBrush
-import com.swoll.app.ui.theme.HeroStart
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
@@ -132,12 +132,7 @@ fun WorkoutScreen(onFinished: () -> Unit, onExit: () -> Unit, onOpenCoach: () ->
                                 Text(session.session.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Color.White)
                                 ElapsedText(session.session.startedAt)
                             }
-                            // Only finishing gets the bold pill; ending early shouldn't look like the main action.
-                            if (allDone) Button(
-                                onClick = { confirmFinish = true },
-                                colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = HeroStart),
-                            ) { Text("Finish", fontWeight = FontWeight.Bold) }
-                            else TextButton(onClick = { confirmFinish = true }, colors = ButtonDefaults.textButtonColors(contentColor = Color.White)) { Text("End early") }
+                            TextButton(onClick = { confirmFinish = true }, colors = ButtonDefaults.textButtonColors(contentColor = Color.White)) { Text("End early") }
                             IconButton(onClick = onOpenCoach) { Icon(Icons.Default.Face, "Ask Coach", tint = Color.White) }
                             Box {
                                 IconButton(onClick = { menuOpen = true }) { Icon(Icons.Default.MoreVert, "More workout actions", tint = Color.White) }
@@ -157,12 +152,6 @@ fun WorkoutScreen(onFinished: () -> Unit, onExit: () -> Unit, onOpenCoach: () ->
                 }
             }
             message?.let { item { Text(it, color = MaterialTheme.colorScheme.error) } }
-            if (allDone) item {
-                SectionCard("All exercises done") {
-                    Text("Nice work. Finish to save this workout.")
-                    Button(onClick = { confirmFinish = true }, modifier = Modifier.fillMaxWidth()) { Text("Finish workout") }
-                }
-            }
             if (!session.session.warmupDone) item {
                 val custom by vm.customWarmup.collectAsStateWithLifecycle()
                 val health by vm.healthNotes.collectAsStateWithLifecycle()
@@ -230,8 +219,8 @@ fun WorkoutScreen(onFinished: () -> Unit, onExit: () -> Unit, onOpenCoach: () ->
 @Composable
 private fun ElapsedText(startedAt: Long) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(startedAt) { while (true) { now = System.currentTimeMillis(); delay(1_000) } }
-    val s = (now - startedAt) / 1000
+    LaunchedEffect(startedAt) { while (now - startedAt < MAX_WORKOUT_MINUTES * 60_000L) { delay(1_000); now = System.currentTimeMillis() } }
+    val s = ((now - startedAt) / 1000).coerceIn(0, MAX_WORKOUT_MINUTES * 60L)
     Text("%d:%02d elapsed".format(s / 60, s % 60), style = MaterialTheme.typography.bodyMedium, color = Color.White)
 }
 

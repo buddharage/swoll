@@ -128,6 +128,8 @@ create table if not exists public.swoll_session_exercises (
   deleted_at bigint,
   primary key (user_id, id)
 );
+-- Added in app 0.18.0: warm-up sets Coach planned; null means none.
+alter table public.swoll_session_exercises add column if not exists warmup_sets jsonb;
 
 create table if not exists public.swoll_set_logs (
   user_id uuid not null default auth.uid() references auth.users (id) on delete cascade,

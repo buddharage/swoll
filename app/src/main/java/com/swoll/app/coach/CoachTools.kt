@@ -64,6 +64,12 @@ class CoachTools(private val a: AppActions) : ToolRegistry {
         "cue" to Schema.str("One short cue."),
     ), listOf("name", "seconds", "cue"))
 
+    private val warmupSet = Schema.obj(mapOf(
+        "weight" to Schema.num("Weight in the user's units; 0 for bodyweight."),
+        "reps" to Schema.int("Reps, 1 to 50."),
+    ), listOf("weight", "reps"))
+    private val warmupSetsDescription = "Warm-up sets before the working sets, lightest first, up to 6. The app plans none on its own; [] removes them."
+
     val all: List<CoachTool> = listOf(
         CoachTool("get_profile", "Read the user's profile: goals, schedule, injuries, units, body weight, the equipment available at each location and each location's warm-up. Call this before giving personalised advice if you haven't this conversation.",
             Schema.obj(emptyMap())) { a.profile() },
@@ -231,8 +237,9 @@ class CoachTools(private val a: AppActions) : ToolRegistry {
         CoachTool("edit_set", "Correct a logged set in any workout. Get set_id from get_live_workout or get_workout.",
             Schema.obj(mapOf(
                 "set_id" to Schema.str("Set id."), "weight" to Schema.num("Weight in the user's units."),
-                "reps" to Schema.int("Reps."), "rpe" to Schema.int("Effort 1 to 10."),
-            ), listOf("set_id")), strict = true) { a.editSet(it.req("set_id"), it.num("weight"), it.int("reps"), it.int("rpe")) },
+                "reps" to Schema.int("Reps."), "rpe" to Schema.int("Effort 1 to 10; 0 clears it."),
+                "warmup" to Schema.bool("True makes it a warm-up set, false a working set."),
+            ), listOf("set_id")), strict = true) { a.editSet(it.req("set_id"), it.num("weight"), it.int("reps"), it.int("rpe"), it.bool("warmup")) },
         CoachTool("swap_exercise", "Swap an exercise in the live workout for the rest of the session. Sets already done stay recorded under the original exercise.",
             Schema.obj(mapOf("session_exercise_id" to Schema.str("From get_live_workout."), "exercise_id" to Schema.str("Replacement from find_alternatives.")),
                 listOf("session_exercise_id", "exercise_id")), strict = true) { a.swapExercise(it.req("session_exercise_id"), it.req("exercise_id")) },
@@ -275,18 +282,21 @@ class CoachTools(private val a: AppActions) : ToolRegistry {
                 "rep_low" to Schema.int("Bottom of rep range."),
                 "rep_high" to Schema.int("Top of rep range."),
                 "weight" to Schema.num("Target weight in the user's units; omit for bodyweight."),
+                "warmup_sets" to Schema.arr(warmupSetsDescription, warmupSet),
             ), listOf("session_id", "exercise_id", "sets", "rep_low", "rep_high"))) {
-            a.addWorkoutExercise(it.req("session_id"), it.req("exercise_id"), it.int("sets") ?: 3, it.int("rep_low") ?: 8, it.int("rep_high") ?: 12, it.num("weight"))
+            a.addWorkoutExercise(it.req("session_id"), it.req("exercise_id"), it.int("sets") ?: 3, it.int("rep_low") ?: 8, it.int("rep_high") ?: 12, it.num("weight"), it.warmups("warmup_sets"))
         },
-        CoachTool("edit_workout_exercise", "Change an exercise's target sets, rep range or target weight in the live or a finished workout. Only include what changes.",
+        CoachTool("edit_workout_exercise", "Change an exercise in the live or a finished workout: target sets, rep range, target weight, warm-up sets, or its place in the order. Only include what changes.",
             Schema.obj(mapOf(
                 "session_exercise_id" to Schema.str("From get_live_workout or get_workout."),
                 "sets" to Schema.int("Target sets, 0 to 10."),
                 "rep_low" to Schema.int("Bottom of rep range."),
                 "rep_high" to Schema.int("Top of rep range."),
                 "weight" to Schema.num("Target weight in the user's units."),
+                "warmup_sets" to Schema.arr(warmupSetsDescription, warmupSet),
+                "position" to Schema.int("0-based place in the workout's order; the others shift to make room."),
             ), listOf("session_exercise_id"))) {
-            a.editWorkoutExercise(it.req("session_exercise_id"), it.int("sets"), it.int("rep_low"), it.int("rep_high"), it.num("weight"))
+            a.editWorkoutExercise(it.req("session_exercise_id"), it.int("sets"), it.int("rep_low"), it.int("rep_high"), it.num("weight"), it.warmups("warmup_sets"), it.int("position"))
         },
         CoachTool("remove_workout_exercise", "Remove an exercise and all its logged sets from a workout. The user confirms first.",
             Schema.obj(mapOf("session_exercise_id" to Schema.str("From get_live_workout or get_workout.")), listOf("session_exercise_id")), needsConfirmation = true) {
@@ -332,6 +342,10 @@ private fun JsonObject.loc(k: String): Location? = str(k)?.let(Location::valueOf
 private fun JsonObject.drills(k: String): List<com.swoll.app.domain.WarmupDrill>? = (this[k] as? JsonArray)?.map { d ->
     val o = d.jsonObject
     com.swoll.app.domain.WarmupDrill(o.req("name"), requireNotNull(o.int("seconds")) { "seconds is required" }, o.str("cue") ?: "")
+}
+private fun JsonObject.warmups(k: String): List<WarmupInput>? = (this[k] as? JsonArray)?.map { d ->
+    val o = d.jsonObject
+    WarmupInput(o.num("weight") ?: 0.0, requireNotNull(o.int("reps")) { "reps is required" })
 }
 private fun JsonObject.equipment(k: String): Set<Equipment>? =
     (this[k] as? JsonArray)?.map { Equipment.valueOf(it.jsonPrimitive.content) }?.toSet()

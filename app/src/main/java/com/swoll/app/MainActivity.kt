@@ -110,6 +110,13 @@ fun SwollNav() {
         }
         onDispose { app.container.coach.actions.navigate = {} }
     }
+    // Every exercise done ends the workout, however it got there (a logged set, a skip, Coach, or an MCP edit synced in)
+    // and whatever screen is open. finishWorkout shows the summary and closes Coach.
+    LaunchedEffect(Unit) {
+        app.container.workouts.observeLive().map { it?.readyToFinish == true }.distinctUntilChanged().collect { ready ->
+            if (ready && runCatching { app.container.coach.actions.finishWorkout() }.isSuccess) app.container.sync.syncIfSignedIn()
+        }
+    }
     // While the app is on screen, pick up changes made from Claude or Gemini through the MCP server: often during a
     // workout, so edits to it land between sets, and occasionally otherwise. The first pass runs on every resume.
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle

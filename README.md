@@ -36,7 +36,7 @@ Each workout starts with a five-minute warm-up: easy cycling at the gym, or a no
 
 - photos, plus a video for exercises that have one
 - form cues for setup, execution and breathing, and two common beginner mistakes
-- warm-up sets ramping up to your working weight on the big lifts
+- warm-up sets ramping up to your working weight, when Coach adds them
 - your sets, prefilled from last time
 
 Logging a set is one tap. Adjust weight and reps with the +/- buttons, or tap the number to type it, and rate it Easy, Good or Hard (or a finer RPE 1 to 10) if you want to. Tap a logged set to fix it.
@@ -46,6 +46,8 @@ The first time you do a lift, its weight comes from published research, not a gu
 Weights and reps move up on their own. Each set has its own rep target, and every session one set climbs a rep, first set first. Once every set reaches the top of the range, the weight goes up one step and the reps restart where your estimated one-rep max says you can work with two reps in reserve. A session rated Easy climbs two sets; a Hard set holds things where they are. Weights round to standard steps (for example 5 lb dumbbells), not your own plates. If a lift stays at the same weight for three full sessions without adding a rep, the next session drops it about 10% so you can build back up, and Today says why.
 
 Exercises don't have to go in order. Tap another exercise's name to do it next, or use its menu to swap it for something your equipment allows (joint-friendly only, if you like) or skip it. If a rack, bench or cable station is taken, mark it in the swap list and the options leave it out.
+
+Log the last set of the last exercise and the workout finishes and saves itself. The workout clock stops at 90 minutes, and a workout left running longer is saved as 90 minutes.
 
 Short on time or energy? Tap End early: the sets you've logged are saved and count, and the rest are skipped. Weight only goes up next time on lifts where you finished every set. If you'd rather the session not count at all, use the menu and Abandon workout, which throws away everything logged in it.
 

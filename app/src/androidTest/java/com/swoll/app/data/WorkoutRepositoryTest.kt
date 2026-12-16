@@ -81,4 +81,42 @@ class WorkoutRepositoryTest {
         assertTrue(plan.items.any { it.substituted })
         assertTrue(plan.items.all { it.fits })
     }
+
+    @Test fun noWarmupSetsUntilCoachAddsThem() = runTest {
+        workouts.start(Location.GYM, ReadinessScale.NORMAL, null, null)
+        assertTrue(workouts.live()!!.exercises.all { it.warmups.isEmpty() })
+        val first = workouts.live()!!.exercises.first()
+        val ramp = listOf(com.swoll.app.domain.WarmupSet(10.0, 8), com.swoll.app.domain.WarmupSet(15.0, 5))
+        workouts.editSessionExercise(first.entry.id, null, null, null, null, warmupSets = ramp)
+        assertEquals(ramp, workouts.live()!!.exercises.first().warmups)
+        workouts.editSessionExercise(first.entry.id, null, null, null, null, warmupSets = emptyList())
+        assertTrue(workouts.live()!!.exercises.first().warmups.isEmpty())
+    }
+
+    @Test fun swapDropsWarmupsPlannedForTheOldLift() = runTest {
+        workouts.start(Location.GYM, ReadinessScale.NORMAL, null, null)
+        val first = workouts.live()!!.exercises.first()
+        workouts.editSessionExercise(first.entry.id, null, null, null, null, warmupSets = listOf(com.swoll.app.domain.WarmupSet(10.0, 8)))
+        val alt = workouts.alternatives(first.entry.id, jointFriendlyOnly = false, unavailable = emptySet()).first()
+        workouts.swap(first.entry.id, alt.id)
+        assertTrue(workouts.live()!!.exercises.first().warmups.isEmpty())
+    }
+
+    @Test fun reorderMovesOneExerciseAndShiftsTheRest() = runTest {
+        workouts.start(Location.GYM, ReadinessScale.NORMAL, null, null)
+        val before = workouts.live()!!.exercises.map { it.entry.id }
+        workouts.editSessionExercise(before.last(), null, null, null, null, position = 0)
+        val after = workouts.live()!!.exercises
+        assertEquals(listOf(before.last()) + before.dropLast(1), after.map { it.entry.id })
+        assertEquals(after.indices.toList(), after.map { it.entry.position })
+        assertTrue(runCatching { workouts.editSessionExercise(before.first(), null, null, null, null, position = before.size) }.isFailure)
+    }
+
+    @Test fun finishingWhenAllExercisesAreDoneIsReady() = runTest {
+        workouts.startOneOff("Extra", Location.GYM, listOf(SlotSpec("dumbbell_curl", 1, 10, 15)), ReadinessScale.NORMAL, null, null)
+        val curl = workouts.live()!!.exercises.single()
+        assertTrue(!workouts.live()!!.readyToFinish)
+        workouts.logSet(curl.entry.id, 10.0, 12, null, false)
+        assertTrue(workouts.live()!!.readyToFinish)
+    }
 }

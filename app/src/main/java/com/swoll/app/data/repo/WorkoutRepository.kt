@@ -22,7 +22,6 @@ import com.swoll.app.domain.SubstitutionEngine
 import com.swoll.app.domain.TipBuilder
 import com.swoll.app.domain.VolumeAnalyzer
 import com.swoll.app.domain.WarmupSet
-import com.swoll.app.domain.WarmupSetGenerator
 import com.swoll.app.domain.WorkoutSummary
 import com.swoll.app.domain.WorkoutSummaryBuilder
 import com.swoll.app.health.HealthConnectManager
@@ -72,6 +71,9 @@ data class LiveExercise(
 /** [focusedId] is the exercise the user picked to do next; otherwise the first unfinished one is current. */
 data class LiveSession(val session: WorkoutSessionEntity, val exercises: List<LiveExercise>, val focusedId: String? = null) {
     val current: LiveExercise? get() = exercises.firstOrNull { it.entry.id == focusedId && !it.complete } ?: exercises.firstOrNull { !it.complete }
+
+    /** Every exercise done with at least one working set logged, so the app ends the workout itself. */
+    val readyToFinish: Boolean get() = exercises.isNotEmpty() && exercises.all { it.complete } && exercises.any { it.workingDone > 0 }
 }
 
 data class FinishResult(val session: WorkoutSessionEntity, val summary: WorkoutSummary, val tip: String, val savedToHealthConnect: Boolean)
@@ -89,6 +91,12 @@ data class SessionDetailExercise(val exercise: ExerciseEntity, val sets: List<Se
 data class SessionDetail(val session: WorkoutSessionEntity, val exercises: List<SessionDetailExercise>, val summary: WorkoutSummary, val tip: String)
 
 data class CompressResult(val changes: List<String>, val estimatedMinutes: Int, val fits: Boolean)
+
+/** The workout clock stops here, and a workout left running longer is saved as this long. */
+const val MAX_WORKOUT_MINUTES = 90
+
+/** When a workout finished at [now] ends: never more than [MAX_WORKOUT_MINUTES] after it started. */
+internal fun cappedEnd(startedAt: Long, now: Long): Long = minOf(now, startedAt + MAX_WORKOUT_MINUTES * 60_000L)
 
 /** Seconds of work per set used for time estimates, on top of the rest period. */
 private const val WORK_SECONDS_PER_SET = 40
@@ -211,7 +219,7 @@ class WorkoutRepository(
                 entry = e, exercise = ex,
                 sets = bySe[e.id].orEmpty().sortedBy { it.completedAt },
                 lastTime = lastTime,
-                warmups = WarmupSetGenerator.generate(ex, e.targetWeightKg ?: 0.0, units),
+                warmups = e.warmupSets.orEmpty(),
                 restSeconds = RestDefaults.seconds(ex),
                 setReps = liveSetReps(ex, e, lastTime, units),
             )
@@ -365,34 +373,58 @@ class WorkoutRepository(
     }
 
     /** Adds an exercise to a live or finished workout, after the others. */
-    suspend fun addSessionExercise(sessionId: String, exerciseId: String, targetSets: Int, repLow: Int, repHigh: Int, targetWeightKg: Double?): SessionExerciseEntity {
+    suspend fun addSessionExercise(
+        sessionId: String, exerciseId: String, targetSets: Int, repLow: Int, repHigh: Int, targetWeightKg: Double?, warmupSets: List<WarmupSet>? = null,
+    ): SessionExerciseEntity {
         val s = db.sessions().byId(sessionId)?.takeIf { it.deletedAt == null } ?: error("No workout $sessionId")
         requireNotNull(db.exercises().byId(exerciseId)) { "Unknown exercise id $exerciseId" }
         val row = SessionExerciseEntity(
             sessionId = s.id, position = (db.sessions().exercises(s.id).maxOfOrNull { it.position } ?: -1) + 1, slotId = null,
             exerciseId = exerciseId, targetSets = targetSets, repLow = repLow, repHigh = repHigh, targetWeightKg = targetWeightKg,
+            warmupSets = warmupSets?.takeIf { it.isNotEmpty() },
         )
         validateTargets(row)
         db.sessions().upsertExercises(listOf(row))
         return row
     }
 
-    /** Changes the targets of one exercise in a workout. Null keeps the current value. */
-    suspend fun editSessionExercise(sessionExerciseId: String, targetSets: Int?, repLow: Int?, repHigh: Int?, targetWeightKg: Double?): SessionExerciseEntity {
+    /**
+     * Changes one exercise in a workout. Null keeps the current value; an empty [warmupSets] removes its warm-ups.
+     * [position] is its 0-based place in the workout, and the others shift to make room.
+     */
+    suspend fun editSessionExercise(
+        sessionExerciseId: String, targetSets: Int?, repLow: Int?, repHigh: Int?, targetWeightKg: Double?,
+        warmupSets: List<WarmupSet>? = null, position: Int? = null,
+    ): SessionExerciseEntity {
         val se = db.sessions().sessionExercise(sessionExerciseId)?.takeIf { it.deletedAt == null } ?: error("No exercise $sessionExerciseId in a workout")
+        val now = System.currentTimeMillis()
         val next = se.copy(
             targetSets = targetSets ?: se.targetSets, repLow = repLow ?: se.repLow, repHigh = repHigh ?: se.repHigh,
-            targetWeightKg = targetWeightKg ?: se.targetWeightKg, updatedAt = System.currentTimeMillis(),
+            targetWeightKg = targetWeightKg ?: se.targetWeightKg,
+            warmupSets = if (warmupSets == null) se.warmupSets else warmupSets.takeIf { it.isNotEmpty() },
+            updatedAt = now,
         )
         validateTargets(next)
-        db.sessions().upsertExercises(listOf(next))
-        return next
+        if (position == null) {
+            db.sessions().upsertExercises(listOf(next))
+            return next
+        }
+        val others = db.sessions().exercises(se.sessionId).filter { it.id != se.id }
+        require(position in 0..others.size) { "position must be 0 to ${others.size}" }
+        val ordered = others.toMutableList().apply { add(position, next) }
+        val rows = ordered.mapIndexedNotNull { i, e -> if (e.id == se.id) e.copy(position = i) else e.takeIf { it.position != i }?.copy(position = i, updatedAt = now) }
+        db.withTransaction { db.sessions().upsertExercises(rows) }
+        return next.copy(position = position)
     }
 
     private fun validateTargets(e: SessionExerciseEntity) {
         require(e.targetSets in 0..10) { "Sets must be 0 to 10" }
         require(e.repLow in 1..e.repHigh && e.repHigh <= 100) { "Rep range must be 1..high, at most 100" }
         require(e.targetWeightKg == null || e.targetWeightKg in 0.0..1000.0) { "Weight out of range" }
+        e.warmupSets?.let { w ->
+            require(w.size <= 6) { "At most 6 warm-up sets" }
+            require(w.all { it.reps in 1..50 && it.weightKg in 0.0..1000.0 }) { "Warm-up sets need 1 to 50 reps and a weight in range" }
+        }
     }
 
     /** Removes an exercise and every set logged for it from a workout. */
@@ -435,7 +467,8 @@ class WorkoutRepository(
         )
         val now = System.currentTimeMillis()
         if (done == 0) {
-            val updated = se.copy(exerciseId = replacement.id, repLow = low, repHigh = high, targetWeightKg = rec.weightKg, updatedAt = now)
+            // Warm-ups were planned for the old lift's weight, so they don't carry over.
+            val updated = se.copy(exerciseId = replacement.id, repLow = low, repHigh = high, targetWeightKg = rec.weightKg, warmupSets = null, updatedAt = now)
             db.sessions().upsertExercises(listOf(updated))
             return updated
         }
@@ -593,7 +626,7 @@ class WorkoutRepository(
         val sets = db.sets().forSession(s.id)
         require(sets.isNotEmpty() || s.warmupDone) { "Nothing has been logged in this workout yet. Abandon it instead so it doesn't count." }
         val p = profile.get()
-        val end = System.currentTimeMillis()
+        val end = cappedEnd(s.startedAt, System.currentTimeMillis())
         val warmupOnly = sets.none { !it.isWarmup } && s.warmupDone
         val minutes = ((end - s.startedAt) / 60_000.0)
         val kcal = CalorieEstimator.estimate(

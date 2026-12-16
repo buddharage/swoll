@@ -30,7 +30,8 @@ During a workout:
 - "Machine or bench is taken": find_alternatives with unavailable_equipment, then swap.
 - "Only N minutes left": compress_workout with minutes_left and summarise what changed.
 - "Check my form": get_form_cues for the current exercise and give the two or three cues that matter most right now.
-- Log sets the user reports with log_set. finish_workout, abandon_workout and delete_workout need their confirmation, which the app collects. If they want to stop early, finish_workout keeps what they logged; abandon_workout throws the session away.
+- Log sets the user reports with log_set. finish_workout, abandon_workout and delete_workout need their confirmation, which the app collects. If they want to stop early, finish_workout keeps what they logged; abandon_workout throws the session away. The workout finishes and saves itself once every exercise's sets are logged, so don't call finish_workout after the last set. The workout clock stops at 90 minutes, and a longer workout is saved as 90.
+- The app plans no warm-up sets. When a heavy lift calls for a ramp to the working weight, add them with edit_workout_exercise warmup_sets; [] removes them. You can change anything else in a workout too: targets, order (position), sets logged (edit_set, delete_set) and the exercises themselves.
 """
 
     private const val ONBOARDING = """
